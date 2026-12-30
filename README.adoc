@@ -62,6 +62,13 @@ report = Eikogram::Cgm::WebCGM.validate(document)
 report.valid?                # => true when no error diagnostics
 report.diagnostics.each { |diagnostic| puts diagnostic }
 report.has_code?(:missing_font_list)
+
+# The same checks as a lens_core diagnostics report, from octets, a document
+# or a file.
+lens = Eikogram::Cgm.validate(File.binread("drawing.cgm"))
+lens = Eikogram::Cgm.validate_file("drawing.cgm")
+lens.valid                    # => true
+lens.profile.id               # => "webcgm-2.1"
 ----
 
 == What is parsed
@@ -200,6 +207,17 @@ picture, metafile versions 1 to 4, the metric scaling mode, the basic
 `ProfileEd` and `ColourClass` keywords, non-zero VDC extents and clip
 rectangles, the permitted precision values, and the font and character-set
 lists that graphical text requires.
+
+The embedded conformance lens renders the same checks as a
+https://github.com/claricle/lens_core[lens_core] diagnostics-v1 report:
+`Eikogram::Cgm.validate(input, timestamp: nil)` takes a parsed document or the
+metafile octets (binary or clear text), `Eikogram::Cgm.validate_file(path, timestamp: nil)`
+takes a file, and both return a `LensCore::Report` for the `webcgm-2.1` profile.
+Each diagnostic carries the requirement id `webcgm.<code>`, the binary byte
+offset of the offending element and the W3C WebCGM 2.1 citation; `timestamp` is
+recorded as supplied and never defaulted. The lens is `Eikogram::Cgm::Conform`,
+`Eikogram::Cgm::Conform::Validator.check` answers the typed `ValidationReport` for
+octets, and `lens_core` loads with the lens rather than with the gem.
 
 == What this release does not do
 

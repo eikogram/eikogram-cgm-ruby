@@ -36,4 +36,6 @@ Gem::Specification.new do |spec|
     end
   end
   spec.require_paths = ["lib"]
+
+  spec.add_dependency "lens_core", "~> 0.1"
 end

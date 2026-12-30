@@ -26,6 +26,9 @@ module Eikogram
     # Profile validation
     autoload :WebCGM, "eikogram/cgm/webcgm"
 
+    # The embedded WebCGM 2.1 conformance lens (lens_core diagnostics v1)
+    autoload :Conform, "eikogram/cgm/conform"
+
     # The typed metafile model
     autoload :Catalogue, "eikogram/cgm/catalogue"
     autoload :Document, "eikogram/cgm/document"
@@ -108,6 +111,30 @@ module Eikogram
       #   document.encoding        # => :clear_text
       def parse_cleartext(octets)
         ClearText.parse(octets)
+      end
+
+      # One-shot: CGM metafile -> WebCGM 2.1 conformance report.
+      #
+      # +input+ is a parsed +Document+ or the metafile octets (binary or
+      # clear text). The result is a +LensCore::Report+ (diagnostics v1) for
+      # the WebCGM 2.1 profile; +timestamp+ is caller-supplied and never
+      # defaulted. The typed profile report without the lens_core adapter is
+      # WebCGM.validate(document).
+      #
+      # Example:
+      #   report = Eikogram::Cgm.validate(File.binread("drawing.cgm"))
+      #   report.valid                     # => true
+      #   report.profile.id                # => "webcgm-2.1"
+      #   report.diagnostics.first.kind    # => "prohibited_element"
+      def validate(input, timestamp: nil)
+        Conform.validate(input, timestamp: timestamp)
+      end
+
+      # One-shot: the CGM metafile at +file_path+ -> WebCGM 2.1 conformance
+      # report (+LensCore::Report+). The file is read as binary octets and
+      # validated like Eikogram::Cgm.validate.
+      def validate_file(file_path, timestamp: nil)
+        Conform.validate_file(file_path, timestamp: timestamp)
       end
     end
   end
