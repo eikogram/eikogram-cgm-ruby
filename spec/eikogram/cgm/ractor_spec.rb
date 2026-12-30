@@ -22,6 +22,7 @@ RSpec.describe "Eikogram::Cgm context architecture" do
     Eikogram::Cgm.parse(CgmFixtures.minimal)
     Eikogram::Cgm.parse_cleartext(ClearTextFixtures.sample)
     Eikogram::Cgm::WebCGM.validate(Eikogram::Cgm.parse(WebCGMFixtures.valid))
+    Eikogram::Cgm.validate(WebCGMFixtures.valid)
   end
 
   describe "context (CONTEXT state)" do
@@ -112,6 +113,15 @@ RSpec.describe "Eikogram::Cgm context architecture" do
       expect(result[2]).to eq(Eikogram::Cgm.parse(WebCGMFixtures.valid).census)
       expect(result[3]).to be(true)
       expect(result[4]).to eq(WebCGMFixtures.valid)
+    end
+
+    it "validates a binary metafile against WebCGM 2.1 through the lens" do
+      worker = Ractor.new(WebCGMFixtures.valid) do |octets|
+        report = Eikogram::Cgm.validate(octets)
+        [report.valid, report.profile.id, report.diagnostics.size]
+      end
+
+      expect(ractor_result(worker)).to eq([true, "webcgm-2.1", 0])
     end
 
     it "parses and serializes clear text" do

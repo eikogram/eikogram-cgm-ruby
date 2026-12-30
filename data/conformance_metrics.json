@@ -1,0 +1,21 @@
+{
+  "definitions": {
+    "fixture_pass_percent": "Percentage of the profile's validation fixtures under spec/fixtures/conform/profiles that receive the expected verdict: a valid fixture validates with no errors, an invalid fixture validates with at least one error. Null when the profile ships no fixture corpus.",
+    "registered_percent": "Percentage of the profile's declared diagnostic codes that the shipped validator emits: codes referenced as a DiagnosticCode constant by Eikogram::Cgm::WebCGM::Validator.",
+    "rules": "Declared requirement rules of the WebCGM 2.1 profile: the typed diagnostic codes of Eikogram::Cgm::WebCGM::DiagnosticCode::ALL, each one requirement id webcgm.<code>."
+  },
+  "generated_by": "script/conformance_metrics.rb",
+  "profiles": [
+    {
+      "description": "WebCGM 2.1 profile (W3C Recommendation 17 December 2008) over the typed CGM model",
+      "fixtures": null,
+      "profile": "webcgm-2.1",
+      "registered": 29,
+      "registered_percent": 100.0,
+      "rules": 29,
+      "specification": "https://www.w3.org/TR/WebCGM21/"
+    }
+  ],
+  "schema": 1,
+  "source": "https://github.com/eikogram/eikogram-cgm-ruby"
+}

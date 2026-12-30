@@ -59,8 +59,15 @@ Metrics/ParameterLists:
     - "lib/eikogram/cgm/element.rb"
     - "lib/eikogram/cgm/cleartext/lexer.rb"
 
+# The conformance lens specification asserts the members of one lens_core
+# report, and of one converted diagnostic, together: the fields belong to a
+# single value, not to separate behaviors.
 RSpec/ExampleLength:
   Max: 12
+  Exclude:
+    - "spec/eikogram/cgm/conform_spec.rb"
 
 RSpec/MultipleExpectations:
   Max: 5
+  Exclude:
+    - "spec/eikogram/cgm/conform_spec.rb"
