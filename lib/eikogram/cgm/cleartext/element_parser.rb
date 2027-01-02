@@ -19,10 +19,12 @@ module Eikogram
           @out = +"".b
         end
 
+        # Return the octets, state transition and any typed parameters that
+        # the binary octets alone cannot represent.
         def parse
           effect = parse_parameters
           effect = [:reset_picture] if begin_picture?
-          [@out, effect]
+          [@out, effect, @parameters]
         end
 
         private
@@ -87,6 +89,12 @@ module Eikogram
           end
           Numbers.push_signed(@out, bits, @state.integer_bits, offset,
                               "precision")
+          # The binary precision stores only the whole-octet width. Retain
+          # the component maximum when it cannot be recovered from that width.
+          if @spec.apply == :colour_precision && value != bits &&
+              value != (1 << bits) - 1
+            @parameters = Parameters::ColourRange.new(bits, value)
+          end
           [@spec.apply, bits]
         end
 

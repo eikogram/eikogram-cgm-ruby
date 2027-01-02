@@ -54,6 +54,16 @@ RSpec.describe "CGM to SVG loss ledger", type: :feature do
     expect(result.svg).to include('stroke="#000000"')
   end
 
+  it "reports out-of-range components and keeps the last colour" do
+    result = Eikogram::Cgm.parse_cleartext(<<~CGM).to_svg
+      BEGMF 'm'; COLRPREC 63; BEGPIC 'p'; COLRMODE DIRECT; BEGPICBODY;
+      LINECOLR 0 63 0; LINECOLR 64 0 0; LINE 0 0 1 1; ENDPIC; ENDMF;
+    CGM
+    expect(result.losses.map(&:name)).to eq(["LINE COLOUR"])
+    expect(result.losses.first.reason).to include("63")
+    expect(result.svg).to include('stroke="#00ff00"')
+  end
+
   it "reports malformed and unknown elements without losing later lines" do
     builder = CgmBuilder.new.begin_metafile("m").begin_picture("p")
     builder.begin_picture_body.element(15, 99, "abc").element(5, 4, "")

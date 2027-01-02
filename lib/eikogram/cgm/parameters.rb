@@ -21,7 +21,13 @@ module Eikogram
       Enumerated = Data.define(:value, :meaning)
       Version = Data.define(:version)
       VdcType = Data.define(:vdc_type)
-      Precision = Data.define(:bits)
+      Precision = Data.define(:bits) do
+        def unsigned_maximum
+          (1 << bits) - 1
+        end
+      end
+      # Clear-text COLRPREC may specify a range narrower than its wire width.
+      ColourRange = Data.define(:bits, :unsigned_maximum)
       RealPrecision = Data.define(:precision)
       CharacterString = Data.define(:value)
       CodingAnnouncer = Data.define(:announcer)

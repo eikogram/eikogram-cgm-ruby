@@ -34,12 +34,12 @@ module Eikogram
           end
         end
 
-        attr_writer :colour_bits
+        attr_writer :colour_maximum
         attr_reader :edge_visible
 
         def initialize(viewport)
           @viewport = viewport
-          @colour_bits = State::DEFAULT_COLOUR_BITS
+          @colour_maximum = (1 << State::DEFAULT_COLOUR_BITS) - 1
           @line = Stroke.new
           @edge = Stroke.new
           @edge_visible = false
@@ -115,8 +115,15 @@ module Eikogram
             end
           end
 
-          maximum = (1 << @colour_bits) - 1
-          rgb = parameter.value.map { |n| (n * 255).quo(maximum).round }
+          direct_colour(parameter.value)
+        end
+
+        def direct_colour(components)
+          if components.max > @colour_maximum
+            raise Unsupported, "colour component exceeds #{@colour_maximum}"
+          end
+
+          rgb = components.map { |n| (n * 255).quo(@colour_maximum).round }
           "##{rgb.pack('C*').unpack1('H*')}"
         end
       end

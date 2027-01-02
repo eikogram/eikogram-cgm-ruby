@@ -80,7 +80,8 @@ module Eikogram
           case element.name
           when "VDC EXTENT" then @viewport.extent = parameters
           when "SCALING MODE" then @viewport.scaling = parameters
-          when "COLOUR PRECISION" then @style.colour_bits = parameters.bits
+          when "COLOUR PRECISION"
+            @style.colour_maximum = parameters.unsigned_maximum
           else
             render_drawing(element)
           end

@@ -85,6 +85,7 @@ module Eikogram
           def initialize(element, spec, cursor, state)
             @class = element.element_class
             @id = element.identifier
+            @parameters = element.parameters
             @spec = spec
             @cursor = cursor
             @state = state
@@ -210,6 +211,9 @@ module Eikogram
             value = @cursor.read_signed(@state.integer_bits, "precision")
             bits = Numbers.precision_bits(value)
             raise_unsupported_precision(value) if bits.nil?
+            if @parameters.is_a?(Parameters::ColourRange)
+              value = @parameters.unsigned_maximum
+            end
             @tokens << format_signed(value)
             [@spec.apply, bits]
           end

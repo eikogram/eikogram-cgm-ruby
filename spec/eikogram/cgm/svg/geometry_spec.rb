@@ -120,6 +120,29 @@ RSpec.describe "CGM to SVG geometry", type: :feature do
     expect(result.losses).to be_empty
   end
 
+  [63, 127, 255, 1000, 1023, 4095, 65_535].each do |maximum|
+    it "renders full red at the declared COLRPREC maximum of #{maximum}" do
+      result = Eikogram::Cgm.parse_cleartext(<<~CGM).to_svg
+        BEGMF 'm'; COLRPREC #{maximum}; BEGPIC 'p'; VDCEXT 0 0 100 50;
+        COLRMODE DIRECT; BEGPICBODY; LINECOLR #{maximum} 0 0;
+        LINE 0 0 1 1; ENDPIC; ENDMF;
+      CGM
+      expect(result.svg).to include('stroke="#ff0000"')
+      expect(result.losses).to be_empty
+    end
+  end
+
+  it "preserves the fill and edge colour range through clear text" do
+    document = Eikogram::Cgm.parse_cleartext(<<~CGM)
+      BEGMF 'm'; COLRPREC 16#FFF; BEGPIC 'p'; COLRMODE DIRECT; BEGPICBODY;
+      INTSTYLE SOLID; FILLCOLR 0 2048 4095; EDGEVIS ON; EDGECOLR 1024 0 0;
+      POLYGON 0 0 10 0 10 10; ENDPIC; ENDMF;
+    CGM
+    reparsed = Eikogram::Cgm.parse_cleartext(document.to_cleartext)
+    expect(reparsed.to_svg.svg).to include('fill="#0080ff"', 'stroke="#400000"')
+    expect(reparsed.to_svg).to eq(document.to_svg)
+  end
+
   it "measures fractional widths against the horizontal viewport dimension" do
     svg = convert("EDGEVIS ON; EDGEWIDTH 0.125; INTSTYLE SOLID;" \
                   "POLYGONSET 0 0 VIS 8 0 VIS 0 8 VIS;",

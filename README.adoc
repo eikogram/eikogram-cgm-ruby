@@ -232,7 +232,11 @@ respect the visibility flag on each outgoing edge. Line and edge types
 1 through 5 are supported. Scaled widths use a nominal width of one
 thousandth of the longer side. Fractional widths use the horizontal span.
 Millimetre widths require metric scaling. Direct RGB components use the
-declared colour precision. Indexed colours 0 and 1 map to white and black.
+declared colour precision. For example, `COLRPREC 4095` maps 4095 to full
+intensity, even though the binary component occupies 16 bits. Clear-text
+serialization preserves this maximum. The binary precision field stores
+only the bit width. The legacy clear-text values 8, 16, 24 and 32 still
+denote bit widths. Indexed colours 0 and 1 map to white and black.
 
 `result.losses` lists each omitted element in source order with its
 `element_class`, `identifier`, `name`, byte `offset` and `reason`.
