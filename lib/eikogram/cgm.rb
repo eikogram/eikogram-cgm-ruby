@@ -22,6 +22,7 @@ module Eikogram
 
     # The clear-text encoding reader and writer of ISO/IEC 8632-4
     autoload :ClearText, "eikogram/cgm/cleartext"
+    autoload :Svg, "eikogram/cgm/svg"
 
     # Profile validation
     autoload :WebCGM, "eikogram/cgm/webcgm"

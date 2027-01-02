@@ -12,8 +12,8 @@ faithful reader for the metafile, and this gem provides the entry layer of
 that capability: it parses the binary encoding that ISO/IEC 8632-3 defines
 and the clear-text encoding that ISO/IEC 8632-4 defines, exposes the parsed
 metafile as a typed element model, serializes a parsed metafile back to
-bytes without change or to canonical clear text, and validates a metafile
-against the WebCGM 2.1 profile.
+bytes without change or to canonical clear text, converts line and polygon
+geometry to SVG, and validates a metafile against the WebCGM 2.1 profile.
 
 == Installation
 
@@ -56,6 +56,13 @@ File.binwrite("copy.cgm", document.to_binary)
 text_document = Eikogram::Cgm.parse_cleartext(File.read("drawing.cgmtext"))
 text_document.encoding       # => :clear_text
 text_document.to_cleartext   # => canonical clear-text serialization
+
+# Convert the first picture and inspect what the SVG leaves out.
+result = document.to_svg
+File.write("drawing.svg", result.svg)
+result.losses.each do |loss|
+  warn "#{loss.offset} #{loss.name} (#{loss.reason})"
+end
 
 # Validate a metafile against the WebCGM 2.1 profile.
 report = Eikogram::Cgm::WebCGM.validate(document)
@@ -102,8 +109,9 @@ The typed element layer covers the core drawing surface of the standard:
 * *Control elements*: VDC INTEGER PRECISION, VDC REAL PRECISION, AUXILIARY
   COLOUR, TRANSPARENCY, CLIP RECTANGLE, CLIP INDICATOR and the further
   clipping and region controls.
-* *Graphical primitives*: POLYLINE, POLYMARKER, TEXT, RESTRICTED TEXT,
-  APPEND TEXT, POLYGON, RECTANGLE, CIRCLE and ELLIPSE.
+* *Graphical primitives*: POLYLINE, DISJOINT POLYLINE, POLYMARKER, TEXT,
+  RESTRICTED TEXT, APPEND TEXT, POLYGON, POLYGON SET, RECTANGLE, CIRCLE
+  and ELLIPSE.
 * *Attributes*: the line, marker, text, fill and edge attributes whose
   parameter layout the standard fixes verifiably, among them LINE TYPE,
   LINE WIDTH, LINE COLOUR, TEXT PRECISION, CHARACTER HEIGHT, INTERIOR
@@ -193,6 +201,35 @@ precision switches change the widths used to build the canonical binary
 parameter list stored on each element, so a clear-text document feeds the
 same census, picture and validation pipeline as a binary document.
 
+== SVG conversion
+
+`document.to_svg(picture: 0)` and
+`Eikogram::Cgm::Svg.convert(document, picture: 0)` return an SVG string
+and a loss ledger together as an `Svg::Result`. Picture numbers start at
+zero. The converter accepts documents from either parser.
+
+The SVG viewBox starts at the top left and spans the absolute VDC extent.
+The converter translates the origin and accounts for either axis running
+backwards. Metric scaling sets the physical width and height in millimetres.
+Abstract scaling leaves the display size to the SVG consumer.
+
+Polylines and disjoint polylines use the current line attributes. Polygons
+and polygon sets support hollow, solid and empty interiors and independent
+edge attributes. Polygon sets use one even-odd fill across contours and
+respect the visibility flag on each outgoing edge. Line and edge types
+1 through 5 are supported. Scaled widths use a nominal width of one
+thousandth of the longer side. Fractional widths use the horizontal span.
+Millimetre widths require metric scaling. Direct RGB components use the
+declared colour precision. Indexed colours 0 and 1 map to white and black.
+
+`result.losses` lists each omitted element in source order with its
+`element_class`, `identifier`, `name`, byte `offset` and `reason`.
+This includes elements in other pictures, undecodable parameters and
+unsupported attributes such as hatch styles or unresolved colour indices.
+An unsupported attribute leaves the previous setting in effect. Structural
+delimiters and encoding settings used to decode the picture need no separate
+SVG output. Framing errors remain available on `document.errors`.
+
 == WebCGM 2.1 validation
 
 `Eikogram::Cgm::WebCGM.validate(document)` walks a parsed document and returns a
@@ -221,8 +258,8 @@ octets, and `lens_core` loads with the lens rather than with the gem.
 
 == What this release does not do
 
-This release does not transform CGM into SVG and does not decode the
-character sets of the standard: strings are exposed as the octets that the
+This release does not decode the character sets of the standard.
+Strings are exposed as the octets that the
 metafile carries. The representation elements of the picture descriptor,
 the segment and compound delimiters, and the remaining primitives and
 attributes are inventoried and counted, but their parameter lists are kept

@@ -28,6 +28,9 @@ module Eikogram
       FontList = Data.define(:fonts)
       Point = Data.define(:x, :y)
       PointList = Data.define(:points)
+      # A polygon set flag describes the edge leaving this vertex.
+      PolygonVertex = Data.define(:point, :visible, :close)
+      PolygonSet = Data.define(:vertices)
       Extent = Data.define(:first_corner, :second_corner)
       Circle = Data.define(:centre, :radius)
       Ellipse = Data.define(:centre, :conjugate_diameter_endpoints)

@@ -52,6 +52,7 @@ module Eikogram
           when :line_size, :edge_size, :marker_size
             parse_size_parameter
           when :point_list then parse_point_list_parameter
+          when :polygon_set then parse_polygon_set(@raw.incremental)
           when :extent then parse_extent_parameter
           when :circle then parse_circle_parameter
           when :ellipse then parse_ellipse_parameter
@@ -892,8 +893,6 @@ module Eikogram
 
         def parse_raw_primitive
           case @raw.identifier
-          when 2 then parse_point_list(@raw.incremental)
-          when 8 then parse_polygon_set(@raw.incremental)
           when 9 then parse_cell_array
           when 10 then parse_raw_gdp
           else parse_raw_primitive_tail

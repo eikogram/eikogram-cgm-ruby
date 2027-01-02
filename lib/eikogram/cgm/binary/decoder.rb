@@ -22,7 +22,7 @@ module Eikogram
           empty raw integer version precision real_precision vdc_type
           coding_announcer enum scaling_mode string font_list point_list extent
           circle ellipse text restricted_text colour index colour_index real
-          vdc line_size marker_size edge_size
+          vdc line_size marker_size edge_size polygon_set
         ].freeze
 
         module_function
@@ -78,6 +78,8 @@ module Eikogram
             font_list_value(cursor)
           when :point_list
             point_list_value(cursor, state)
+          when :polygon_set
+            polygon_set_value(cursor, state)
           when :extent
             extent_value(cursor, state)
           when :circle
@@ -173,6 +175,20 @@ module Eikogram
             points << point
           end
           Parameters::PointList.new(points:)
+        end
+
+        def polygon_set_value(cursor, state)
+          vertices = []
+          until cursor.empty?
+            point = point_value(cursor, state)
+            flag = point && cursor.read_signed(state.integer_bits)
+            return nil unless (0..3).cover?(flag)
+
+            vertices << Parameters::PolygonVertex.new(
+              point:, visible: flag.odd?, close: flag >= 2,
+            )
+          end
+          Parameters::PolygonSet.new(vertices:)
         end
 
         def extent_value(cursor, state)

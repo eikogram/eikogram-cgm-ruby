@@ -1,0 +1,97 @@
+# frozen_string_literal: true
+
+require "spec_helper"
+
+RSpec.describe "CGM to SVG loss ledger", type: :feature do
+  def convert(body)
+    document = Eikogram::Cgm.parse_cleartext(<<~CGM)
+      BEGMF 'm'; BEGPIC 'p'; BEGPICBODY;
+      #{body}
+      ENDPIC; ENDMF;
+    CGM
+    Eikogram::Cgm::Svg.convert(document)
+  end
+
+  let(:source) do
+    <<~CGM
+      BEGMF 'm'; MFDESC 'desc'; BEGPIC 'p'; BEGPICBODY;
+      CLIP ON; MARKERSIZE 2; CIRCLE 1 1 1; CIRCLE 2 2 1; LINE 0 0 1 1;
+      ENDPIC; ENDMF;
+    CGM
+  end
+
+  let(:pictures) do
+    Eikogram::Cgm.parse_cleartext(<<~CGM)
+      BEGMF 'm'; BEGPIC 'a'; VDCEXT 0 0 100 100; BEGPICBODY;
+      LINECOLR 0; LINE 1 1 2 2; ENDPIC;
+      BEGPIC 'b'; BEGPICBODY; LINE 0 0 1 1; ENDPIC; ENDMF;
+    CGM
+  end
+
+  it "records each unsupported occurrence in order with its source identity" do
+    result = Eikogram::Cgm.parse_cleartext(source).to_svg
+    expect(result.losses.map(&:name))
+      .to eq(["METAFILE DESCRIPTION", "CLIP INDICATOR", "MARKER SIZE",
+              "CIRCLE", "CIRCLE"])
+    expect(result.losses.map(&:offset))
+      .to eq(%w[MFDESC CLIP MARKERSIZE CIRCLE].map { |s| source.index(s) } +
+             [source.rindex("CIRCLE")])
+    expect(result.losses[2]).to have_attributes(element_class: 5, identifier: 7,
+                                                reason: "unsupported attribute")
+    expect(result.svg).to include("<polyline")
+  end
+
+  it "reports unsupported values even on recognized attributes" do
+    result = convert(<<~CGM)
+      LINETYPE 100; LINECOLR 19; INTSTYLE HATCH; HATCHINDEX 1;
+      EDGEWIDTH -1; EDGETYPE 22; EDGEVIS ON; LINE 0 0 1 1;
+    CGM
+    expect(result.losses.map(&:name)).to eq(["LINE TYPE", "LINE COLOUR",
+                                             "INTERIOR STYLE", "HATCH INDEX",
+                                             "EDGE WIDTH", "EDGE TYPE"])
+    expect(result.losses.map(&:reason)).to include("unresolved colour index 19",
+                                                   "unsupported hatch interior")
+    expect(result.svg).to include('stroke="#000000"')
+  end
+
+  it "reports malformed and unknown elements without losing later lines" do
+    builder = CgmBuilder.new.begin_metafile("m").begin_picture("p")
+    builder.begin_picture_body.element(15, 99, "abc").element(5, 4, "")
+    builder.element(4, 8, [1, 2, 4].pack("n*")).polyline([[0, 1], [2, 3]])
+    document = Eikogram::Cgm.parse(builder.end_picture.end_metafile.octets)
+    result = document.to_svg
+    expect(result.losses.map(&:name))
+      .to eq(["CLASS 15 ELEMENT 99", "LINE COLOUR", "POLYGON SET"])
+    expect(result.losses.map(&:offset))
+      .to eq(document.elements[3..5].map(&:offset))
+    expect(result.losses.last.reason).to eq(document.errors.last.message)
+    expect(result.svg).to include("<polyline")
+  end
+
+  it "declares degenerate descriptors and incomplete primitives" do
+    result = Eikogram::Cgm.parse_cleartext(<<~CGM).to_svg
+      BEGMF 'm'; BEGPIC 'p'; VDCEXT 1 1 1 2; SCALEMODE METRIC 0;
+      BEGPICBODY; DISJTLINE 0 0 1 1 2 2; POLYGONSET 0 0 VIS 1 1 CLOSEVIS;
+      ENDPIC; ENDMF;
+    CGM
+    expect(result.losses.map(&:name))
+      .to eq(["VDC EXTENT", "SCALING MODE", "DISJOINT POLYLINE", "POLYGON SET"])
+    expect(result.svg).to include('viewBox="0 0 32767 32767">')
+    expect(result.svg).not_to include("<path")
+  end
+
+  it "accounts for unselected pictures without leaking their style or extent" do
+    result = pictures.to_svg(picture: 1)
+    expect(result.losses.map(&:name))
+      .to eq(["BEGIN PICTURE", "VDC EXTENT", "BEGIN PICTURE BODY",
+              "LINE COLOUR", "POLYLINE", "END PICTURE"])
+    expect(result.svg).to include('viewBox="0 0 32767 32767"',
+                                  'stroke="#000000"')
+    expect(pictures.to_svg.svg).to include('stroke="#ffffff"')
+  end
+
+  it "rejects a picture index that cannot select a picture" do
+    expect { pictures.to_svg(picture: 0.5) }.to raise_error(IndexError)
+    expect { pictures.to_svg(picture: 2) }.to raise_error(IndexError)
+  end
+end

@@ -129,6 +129,7 @@ module Eikogram
             when :line_size, :edge_size, :marker_size
               format_size_parameter
             when :point_list then format_point_list_parameter
+            when :polygon_set then format_polygon_set
             when :extent then format_extent_parameter
             when :circle then format_circle_parameter
             when :ellipse then format_ellipse_parameter
@@ -618,8 +619,6 @@ module Eikogram
 
           def format_raw_primitive
             case @id
-            when 2 then format_point_list_parameter
-            when 8 then format_raw_polygon_set
             when 9 then format_raw_cell_array
             when 10 then format_raw_gdp
             else format_raw_primitive_tail
@@ -644,7 +643,7 @@ module Eikogram
             end
           end
 
-          def format_raw_polygon_set
+          def format_polygon_set
             until @cursor.empty?
               @tokens << format_point
               flag = @cursor.read_signed(@state.integer_bits, "edge flag")
