@@ -182,7 +182,7 @@ module Eikogram
             [value, token.offset]
           end
 
-          def real(what, preserve_integer: false)
+          def real(what, preserve_integer: false, fixed: false)
             token = next_token(what)
             unless token.kind == :number
               wrong(token.offset, "expected a real number for #{what}")
@@ -190,7 +190,7 @@ module Eikogram
             if preserve_integer
               value = Numbers.parse_integer_literal(token.value)
             end
-            value ||= Numbers.parse_real_literal(token.value)
+            value ||= Numbers.parse_real_literal(token.value, fixed: fixed)
             if value.nil?
               raise ClearTextError.build(:invalid_number, token.offset,
                                          text: token.value)

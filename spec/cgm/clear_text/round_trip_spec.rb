@@ -64,6 +64,56 @@ RSpec.describe "Eikogram::Cgm::ClearText", ".serialize" do
       .to end_with("LINEWIDTH -1.3877787807814457E-17;\n")
   end
 
+  it "keeps a tiny floating value just below a power of two" do
+    source = "REALPREC FLOATING 10 53; CHAREXPAN 8.008332380732402e-146;"
+    expect(round_trip(source))
+      .to end_with("CHAREXPAN 8.008332380732402E-146;\n")
+  end
+
+  it "preserves the floating value immediately below 1024" do
+    source = "REALPREC FLOATING 10 53; CHAREXPAN 1023.9999999999999;"
+    expect(round_trip(source)).to end_with("CHAREXPAN 1023.9999999999999;\n")
+  end
+
+  [[8, 55], [9, 54], [10, 53], [12, 51], [15, 48]].each do |exponent, mantissa|
+    it "keeps the exponent below 2^100 at #{exponent}/#{mantissa} bits" do
+      # One step below 2^100 at the narrowest mantissa in this group.
+      value = (2**100) - (2**51)
+      source = "REALPREC FLOATING #{exponent} #{mantissa}; " \
+               "CHAREXPAN -#{value};"
+      written = round_trip(source)
+      parsed = Eikogram::Cgm.parse_cleartext(written)
+      expect(parsed.elements.last.parameters.value).to eq(-value)
+    end
+  end
+
+  it "writes the largest fixed 32/32 real without overflowing on reparse" do
+    framer = Eikogram::Cgm::Binary::Framer
+    binary = framer.encode(1, 5, [0, 32, 32].pack("n3")) +
+      framer.encode(5, 12, [0x7fffffff, 0xffffffff].pack("N2")) +
+      framer.encode(0, 2, "".b)
+    written = Eikogram::Cgm.parse(binary).to_cleartext
+    reparsed = Eikogram::Cgm.parse_cleartext(written)
+    expect(reparsed.to_cleartext).to eq(written)
+    expect(reparsed.to_binary).to eq(binary)
+  end
+
+  it "keeps the low bits of fixed VDC coordinates through zero deltas" do
+    limit = "2147483647.99999999976716935634613037109375"
+    source = <<~CGM
+      REALPREC FLOATING 11 52; VDCTYPE REAL; VDCREALPREC FIXED 32 32;
+      INCRLINE (#{limit},-#{limit}) (0,0);
+    CGM
+    point = "(#{limit},-#{limit})"
+    expect(round_trip(source)).to end_with("LINE #{point} #{point};\n")
+  end
+
+  it "writes a large fixed real in scientific notation without losing bits" do
+    source = "REALPREC FIXED 56 8; CHARSPACE -36028797018963967.99609375;"
+    expect(round_trip(source))
+      .to end_with("CHARSPACE -3.602879701896396799609375E16;\n")
+  end
+
   it "keeps the quoted defaults record for an unknown attribute" do
     record = Eikogram::Cgm::Binary::Framer.encode(5, 127, "".b)
     source = "BEGMFDEFAULTS '#{record}';\n".b

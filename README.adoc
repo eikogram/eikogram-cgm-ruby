@@ -217,11 +217,13 @@ again produces identical bytes. The writer uses the following conventions.
   round-trip decimal digits, omitting the fractional part for whole values.
   Use scientific notation below an absolute value of 0.0001 or from 10^16^
   upwards, with an uppercase `E`, no plus sign and no exponent padding.
+  If a compact decimal would change a fixed-point value, write its exact
+  decimal expansion.
 * Quote strings with apostrophes, doubling embedded apostrophes and tildes.
   Preserve all other string bytes, including line breaks.
 * Write metafile defaults between `BEGMFDEFAULTS` and `ENDMFDEFAULTS` with
   local precision changes. Keep the quoted record unless reading the block
-  reproduces every byte of the original parameters and framing.
+  with compact decimals reproduces every byte of the parameters and framing.
 
 == WebCGM 2.1 validation
 

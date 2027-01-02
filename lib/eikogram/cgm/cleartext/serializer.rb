@@ -32,7 +32,7 @@ module Eikogram
           # Keep the round-tripping decimal digits of the decoded value.
           # Use plain integers below 10^16 and normalize scientific notation
           # to an uppercase E with no plus sign or exponent padding.
-          def format_real(value)
+          def format_float(value)
             return "0" if value.zero?
             if value.abs < 1e16 && value == value.to_i
               return format_integer(value.to_i)
@@ -42,6 +42,24 @@ module Eikogram
             return mantissa unless exponent
 
             "#{mantissa.delete_suffix('.0')}E#{exponent.to_i}"
+          end
+
+          # A reduced fixed-point fraction has denominator 2^places.
+          # Multiplying its numerator by 5^places gives exact decimal digits.
+          def exact_decimal(value)
+            places = value.denominator.bit_length - 1
+            digits = (value.numerator.abs * (5**places)).to_s
+            sign = value.negative? ? "-" : ""
+            exponent = digits.size - places - 1
+            if exponent >= 16 || exponent < -4
+              digits = digits.sub(/0+\z/, "")
+              digits.insert(1, ".") if digits.size > 1
+              return "#{sign}#{digits}E#{exponent}"
+            end
+
+            digits = digits.rjust(places + 1, "0")
+            digits.insert(-places - 1, ".") if places.positive?
+            sign + digits
           end
 
           def format_string(bytes)
@@ -67,7 +85,7 @@ module Eikogram
 
         private
 
-        def serialize_element(element, state)
+        def serialize_element(element, state, compact: false)
           spec = resolve_spec(element)
           cursor = Numbers::BinCursor.new(element.octets, element.offset)
           if element.element_class == 1 && element.identifier == 12
@@ -75,7 +93,7 @@ module Eikogram
           end
 
           formatter = ElementFormatter.new(element, spec, cursor, state)
-          tokens, effect = formatter.format
+          tokens, effect = formatter.format(compact: compact)
           name = formatter.mnemonic || canonical_name(element, spec)
           text = render(name, tokens)
           apply_effect_or_raise(state, effect, element)
@@ -99,7 +117,11 @@ module Eikogram
         def defaults_block(frames, state, data)
           local_state = state.dup
           out = render("BEGMFDEFAULTS")
-          frames.each { |frame| out << serialize_element(frame, local_state) }
+          # Defaults have a lossless quoted form when compact decimal
+          # parameters cannot reproduce the record.
+          frames.each do |frame|
+            out << serialize_element(frame, local_state, compact: true)
+          end
           out << render("ENDMFDEFAULTS")
           elements = Parser.new(out).parse(initial_state: state).elements
           out if elements.one? && elements.first.octets == data
@@ -157,7 +179,8 @@ module Eikogram
             @element_offset = element.offset
           end
 
-          def format
+          def format(compact: false)
+            @compact = compact
             effect = format_parameters
             effect = [:reset_picture] if @class.zero? && @id == 3
             ensure_consumed
@@ -207,6 +230,16 @@ module Eikogram
           end
 
           # -- tokens --------------------------------------------------------
+
+          def format_real(value, precision = @state.real_precision)
+            text = format_float(value.to_f)
+            return text if @compact || !precision.fixed?
+
+            scale = 1 << precision.fraction_bits
+            return text if (Rational(text) * scale).round == value * scale
+
+            exact_decimal(value)
+          end
 
           def token_or_signed(name, value)
             name ? name.b : format_integer(value)
@@ -435,7 +468,7 @@ module Eikogram
               format_integer(value)
             else
               value = @cursor.read_real(@state.vdc_real_precision, "VDC")
-              format_real(value)
+              format_real(value, @state.vdc_real_precision)
             end
           end
 
