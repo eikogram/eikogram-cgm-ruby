@@ -31,6 +31,11 @@ module Eikogram
           { class: 0, id: 15, name: "END COMPOUND TEXT PATH", kind: :empty },
           { class: 0, id: 16, name: "BEGIN SYMBOL INSTANCE", kind: :raw },
           { class: 0, id: 17, name: "END SYMBOL INSTANCE", kind: :empty },
+          { class: 0, id: 21, name: "BEGIN APPLICATION STRUCTURE",
+            kind: :application_structure },
+          { class: 0, id: 22, name: "BEGIN APPLICATION STRUCTURE BODY",
+            kind: :empty },
+          { class: 0, id: 23, name: "END APPLICATION STRUCTURE", kind: :empty },
         ].freeze
 
         METAFILE_DESCRIPTORS = [
@@ -189,14 +194,21 @@ module Eikogram
           { class: 7, id: 2, name: "APPLICATION DATA", kind: :raw },
         ].freeze
 
+        APPLICATION_STRUCTURE_DESCRIPTORS = [
+          { class: 9, id: 1, name: "APPLICATION STRUCTURE ATTRIBUTE",
+            kind: :application_structure_attribute },
+        ].freeze
+
         ENTRIES = (DELIMITERS + METAFILE_DESCRIPTORS + PICTURE_DESCRIPTORS +
-                   CONTROLS + PRIMITIVES + ATTRIBUTES + EXTERNALS).freeze
+                   CONTROLS + PRIMITIVES + ATTRIBUTES + EXTERNALS +
+                   APPLICATION_STRUCTURE_DESCRIPTORS).freeze
 
         # GLOBAL READ-ONLY: every table of the inventory is deep-frozen once
         # here — Ractor.make_shareable freezes in place — so that a worker
         # Ractor reads the same shareable element data as the main Ractor.
         [DELIMITERS, METAFILE_DESCRIPTORS, PICTURE_DESCRIPTORS, CONTROLS,
-         PRIMITIVES, ATTRIBUTES, EXTERNALS, ENTRIES].each do |table|
+         PRIMITIVES, ATTRIBUTES, EXTERNALS, APPLICATION_STRUCTURE_DESCRIPTORS,
+         ENTRIES].each do |table|
           Ractor.make_shareable(table)
         end
       end

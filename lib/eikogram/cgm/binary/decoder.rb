@@ -23,6 +23,7 @@ module Eikogram
           coding_announcer enum scaling_mode string font_list point_list extent
           circle ellipse text restricted_text colour index colour_index real
           vdc line_size marker_size edge_size
+          application_structure application_structure_attribute
         ].freeze
 
         module_function
@@ -74,6 +75,10 @@ module Eikogram
             scaling_mode_value(cursor, state)
           when :string
             string_value(cursor)
+          when :application_structure
+            application_structure(cursor)
+          when :application_structure_attribute
+            application_structure_attribute(cursor)
           when :font_list
             font_list_value(cursor)
           when :point_list
@@ -151,6 +156,24 @@ module Eikogram
         def string_value(cursor)
           value = cursor.read_string
           value && Parameters::CharacterString.new(value:)
+        end
+
+        def application_structure(cursor)
+          id = cursor.read_string
+          type = id && cursor.read_string
+          inheritance = type && cursor.read_signed(16)
+          return unless inheritance
+
+          Parameters::ApplicationStructure.new(id:, type:, inheritance:)
+        end
+
+        # An SDR is framed as a CGM string. Keep its member data opaque.
+        def application_structure_attribute(cursor)
+          type = cursor.read_string
+          record = type && cursor.read_string
+          return unless record
+
+          Parameters::ApplicationStructureAttribute.new(type:, record:)
         end
 
         def font_list_value(cursor)

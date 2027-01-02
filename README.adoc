@@ -237,8 +237,14 @@ permitted element set, the required delimiters and descriptors, a single
 picture, metafile versions 1 to 4, the metric scaling mode, the basic
 8-bit character coding announcer, the metafile description's `ProfileId`,
 `ProfileEd` and `ColourClass` keywords, non-zero VDC extents and clip
-rectangles, the permitted precision values, and the font and character-set
-lists that graphical text requires.
+rectangles, the permitted precision values and colour models, and the font
+and character-set lists that graphical text requires. Explicit font indices
+must refer to entries in the font list.
+
+For version 4 metafiles, the validator checks application structure (APS)
+delimiters, nesting, unique identifiers, inheritance and the placement of
+hotspot attributes. It checks which attributes each APS type allows and
+keeps the contents of their structured data records as opaque bytes.
 
 The embedded conformance lens renders the same checks as a
 https://github.com/claricle/lens_core[lens_core] diagnostics-v1 report:
