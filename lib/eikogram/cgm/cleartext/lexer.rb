@@ -141,6 +141,8 @@ module Eikogram
 
         def lex_numeric(out, index)
           text, next_index = lex_number(index)
+          raise_invalid_number(index) if invalid_number_suffix?(next_index)
+
           out << Lexeme.new(kind: :number, value: text, offset: index)
           next_index
         end
@@ -253,7 +255,7 @@ module Eikogram
 
           text << "#"
           index, count = scan_hex_digits(text, index + 1)
-          raise_invalid_number(start) if count.zero? || trailing_based?(index)
+          raise_invalid_number(start) if count.zero?
 
           [text, index]
         end
@@ -263,9 +265,6 @@ module Eikogram
               EXPONENT_MARKERS.include?(@bytes.getbyte(index))
             text << "E"
             index = scan_exponent(text, index + 1, start)
-            raise_invalid_number(start) if trailing_exponent?(index)
-          elsif trailing_exponent?(index)
-            raise_invalid_number(start)
           end
           [text, index]
         end
@@ -330,18 +329,12 @@ module Eikogram
           [index, count]
         end
 
-        def trailing_based?(index)
+        def invalid_number_suffix?(index)
           return false if index >= @len
 
           byte = @bytes.getbyte(index)
-          alphanumeric?(byte) || byte == 0x2e
-        end
-
-        def trailing_exponent?(index)
-          return false if index >= @len
-
-          byte = @bytes.getbyte(index)
-          alphanumeric?(byte) || byte == 0x2e || byte == 0x23
+          alphanumeric?(byte) || SIGN_MARKERS.include?(byte) ||
+            byte == 0x2e || byte == 0x23
         end
 
         def raise_invalid_number(start)
@@ -443,7 +436,7 @@ module Eikogram
         def token_step(lexeme, spec, tokens, last_was_comma, depth, index)
           case lexeme.kind
           when :comma
-            if last_was_comma
+            if last_was_comma || tokens.empty? || tokens.last.kind == :lparen
               raise ClearTextError.build(:omitted_parameter, lexeme.offset)
             end
 
@@ -453,6 +446,10 @@ module Eikogram
                                 offset: lexeme.offset)
             [false, depth + 1, index + 1]
           when :rparen
+            if last_was_comma
+              raise ClearTextError.build(:omitted_parameter, lexeme.offset)
+            end
+
             new_depth = depth - 1
             if new_depth.negative?
               raise ClearTextError.build(

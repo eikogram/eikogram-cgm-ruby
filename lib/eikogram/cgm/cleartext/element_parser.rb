@@ -486,27 +486,15 @@ module Eikogram
         end
 
         def parse_point_list(incremental)
-          if incremental
-            parse_incremental_point_list
-          else
-            parse_absolute_point_list
-          end
-        end
-
-        def parse_incremental_point_list
           current, offset = parse_point("point")
           push_point(current, offset)
           until @cursor.empty?
-            delta, delta_offset = parse_point("delta")
-            current = [current[0] + delta[0], current[1] + delta[1]]
-            push_point(current, delta_offset)
-          end
-        end
-
-        def parse_absolute_point_list
-          until @cursor.empty?
-            point, offset = parse_point("point")
-            push_point(point, offset)
+            point, offset = parse_point(incremental ? "delta" : "point")
+            if incremental
+              point = [current[0] + point[0], current[1] + point[1]]
+            end
+            current = point
+            push_point(current, offset)
           end
         end
 
@@ -692,9 +680,18 @@ module Eikogram
           when 2 then parse_raw_picture_descriptor
           when 4 then parse_raw_primitive
           when 5 then parse_raw_attribute
+          when 6 then parse_raw_escape
           else parse_raw_fallback
           end
           nil
+        end
+
+        def parse_raw_escape
+          identifier, offset = @cursor.int("escape identifier")
+          Numbers.push_signed(@out, identifier, @state.integer_bits, offset,
+                              "escape identifier")
+          record, = @cursor.string("escape data record")
+          Numbers.push_string(@out, record)
         end
 
         def parse_raw_delimiter

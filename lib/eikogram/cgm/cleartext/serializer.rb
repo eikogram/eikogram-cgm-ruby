@@ -459,9 +459,17 @@ module Eikogram
             when 2 then format_raw_picture_descriptor
             when 4 then format_raw_primitive
             when 5 then format_raw_attribute
+            when 6 then format_raw_escape
             else format_raw_fallback
             end
             nil
+          end
+
+          def format_raw_escape
+            identifier = @cursor.read_signed(@state.integer_bits,
+                                             "escape identifier")
+            @tokens << format_signed(identifier)
+            @tokens << format_string(@cursor.read_string("escape data record"))
           end
 
           def format_raw_delimiter

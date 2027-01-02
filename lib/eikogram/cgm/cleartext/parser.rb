@@ -164,16 +164,13 @@ module Eikogram
 
           def enum_value(vocabulary, what)
             token = next_token(what)
-            case token.kind
-            when :word then enum_word(vocabulary, token)
-            when :number then integer_token(token)
-            else wrong(token.offset, "expected a #{what} value")
-            end
-          end
-
-          def enum_word(vocabulary, token)
-            value = Names.vocabulary_value(vocabulary, token.value)
-            if value.nil?
+            value = case token.kind
+                    when :word
+                      Names.vocabulary_value(vocabulary, token.value)
+                    when :number then integer_token(token).first
+                    else wrong(token.offset, "expected a #{what} value")
+                    end
+            unless Catalogue::VOCABULARIES.fetch(vocabulary).key?(value)
               raise ClearTextError.build(
                 :unknown_enum_value, token.offset,
                 vocabulary: Names.vocabulary_label(vocabulary),
