@@ -765,13 +765,23 @@ module Eikogram
 
         def raw_element_list?(text, offset)
           return true if Names.legacy_element_set?(text)
+          return false unless binary_payload?(text)
 
           binary = Numbers::BinCursor.new(text, offset)
-          return false unless binary.read_element_list_count(@state)
+          count = binary.read_element_list_count(@state)
+          return false unless count
 
-          # A mnemonic can start with a byte that also fits the count.
-          # Prefer the named form whenever all entries resolve.
-          text.split(/[\s,]+/n).any? { |name| !Names.element_list_entry(name) }
+          count.times.all? do
+            klass = binary.read_signed(@state.index_bits, "element class")
+            id = binary.read_signed(@state.index_bits, "element identifier")
+            klass.between?(-1, 15) && id.between?(0, 127)
+          end
+        end
+
+        # The writer quotes opaque binary records. Printable text and format
+        # effectors alone must always go through the clear-text grammar.
+        def binary_payload?(bytes)
+          bytes.match?(/[\x00-\x07\x0e-\x1f\x7f]/n)
         end
 
         def parse_integer_pair(what, nonnegative: false)
@@ -821,9 +831,18 @@ module Eikogram
         end
 
         def parse_interior_style
-          return parse_raw_string if @cursor.peek&.kind == :string
+          token = @cursor.peek
+          if token&.kind == :string && extended_style?(token.value)
+            return parse_raw_string
+          end
 
           parse_integer_pair("interior style")
+        end
+
+        def extended_style?(bytes)
+          pair_size = 2 * (@state.integer_bits / 8)
+          bytes.bytesize > pair_size && (bytes.bytesize % pair_size).zero? &&
+            binary_payload?(bytes)
         end
 
         def parse_raw_device_viewport

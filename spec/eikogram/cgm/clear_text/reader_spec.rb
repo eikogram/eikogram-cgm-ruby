@@ -148,6 +148,13 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     end
   end
 
+  it "checks the size of extended binary styles at the active precision" do
+    bytes = "\x01\x00\x01\x02".b
+    text = "INTEGERPREC 8; INTSTYLEHATCH '#{bytes}';"
+    style = Eikogram::Cgm.parse_cleartext(text).elements.last
+    expect(style.octets).to eq(bytes)
+  end
+
   [[99, 0], [0, 77]].each do |horizontal, vertical|
     it "refuses to emit unreadable TEXTALIGN #{horizontal} #{vertical}" do
       octets = [horizontal, vertical, 0, 0].pack("s>s>l>l>")
@@ -226,6 +233,16 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(list.octets).to eq([31, *([4, 1] * 30), 4, 10].pack("c*"))
   end
 
+  it "reports an unknown name even when the list fits a binary byte count" do
+    names = "#{'LINE ' * 30}BAD"
+    text = "INTEGERPREC 8; INDEXPREC 8; MFELEMLIST '#{names}';"
+    expect { Eikogram::Cgm.parse_cleartext(text) }
+      .to raise_error(Eikogram::Cgm::ClearTextError) { |error|
+        expect(error).to have_attributes(code: :unknown_element, name: "BAD",
+                                         offset: text.index("'"))
+      }
+  end
+
   it "rejects a binary element count that exceeds the available pairs" do
     builder = CgmBuilder.new
     builder.element(1, 11, [2, 4, 1].pack("s>*"))
@@ -251,8 +268,16 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     ["SEGPRIEXT -1 2;", :value_out_of_range, 10],
     ["MFELEMLIST 1 foo;", :wrong_parameters, 11],
     ["MFELEMLIST 'LINE BADNAME';", :unknown_element, 11],
+    ["MFELEMLIST '\x00\x01\x00\x10\x00\x01';", :unknown_element, 11],
     ["MFELEMLIST 'LINE,,TEXT';", :wrong_parameters, 11],
     ["INTSTYLEHATCH junk;", :wrong_parameters, 14],
+    ["INTSTYLEHATCH '1 2';", :wrong_parameters, 14],
+    ["INTSTYLEHATCH 'abcdefgh';", :wrong_parameters, 14],
+    ["INTSTYLEGEOPAT \"junk\";", :wrong_parameters, 15],
+    ["INTSTYLEGEOPAT '';", :wrong_parameters, 15],
+    ["INTSTYLEHATCH '\x00\x01\x00';", :wrong_parameters, 14],
+    ["INTSTYLEHATCH '\x01\x00\x01\x02';", :wrong_parameters, 14],
+    ["INTSTYLEGEOPAT 'one\ttwo\n';", :wrong_parameters, 15],
     ["INTSTYLEHATCH 1;", :missing_parameter, 0],
     ["INTSTYLEGEOPAT 1 2 3;", :too_many_parameters, 19],
     ["FONTPROP junk 1;", :wrong_parameters, 9],
