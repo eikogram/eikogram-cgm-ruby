@@ -1,8 +1,6 @@
 # frozen_string_literal: true
 
-# The synthetic metafiles that the specifications parse. Every fixture is
-# built octet by octet, and no third-party metafile participates in the
-# suite.
+# Synthetic binary metafiles built octet by octet with CgmBuilder.
 module CgmFixtures
   module_function
 
