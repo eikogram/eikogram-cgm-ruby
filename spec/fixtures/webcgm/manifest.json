@@ -1,0 +1,93 @@
+{
+  "source": "https://github.com/eikogram/eikogram-cgm-ruby/blob/2f31716940e497b758149565d6185cbd23e6ff91/spec/support/webcgm_fixtures.rb",
+  "version": "2f31716940e497b758149565d6185cbd23e6ff91",
+  "profile": "WebCGM 2.1",
+  "licence": "BSD-3-Clause",
+  "files": [
+    {
+      "file": "valid.cgm",
+      "sha256": "81f07d074b31bb3ca16e1e8b9ef3df0347974c458397cf485130744eff607df0",
+      "expected": "valid"
+    },
+    {
+      "file": "text_with_lists.cgm",
+      "sha256": "9fbcfd0d04316894312913f30d5816c134f96ff3e114dee15a8ab2db915565c7",
+      "expected": "valid"
+    },
+    {
+      "file": "minimal.cgm",
+      "sha256": "35dafd95712c3db69b41e86748dc6696c051d2a63e4e5eb48f38cef9faa91b70",
+      "expected": "invalid"
+    },
+    {
+      "file": "no_begin.cgm",
+      "sha256": "bb3735c502900c839dccd0e25756691ed11510737be2adb965d214aa3aed6830",
+      "expected": "invalid"
+    },
+    {
+      "file": "bad_keywords.cgm",
+      "sha256": "b18fcbbc7a240d7bb85fbc16fc41215d37aa6ed446edb332925af62ae3dbfb43",
+      "expected": "invalid"
+    },
+    {
+      "file": "unsupported_version.cgm",
+      "sha256": "ef0ed4cb271e907b4a5a9d5815d7024b6875eb721494ab68640a08d24b6b9abf",
+      "expected": "invalid"
+    },
+    {
+      "file": "version_required.cgm",
+      "sha256": "3f52dc8937315322c6b0976392c870ba9d46f356ef0cddb7c91250a49a6d8a7d",
+      "expected": "invalid"
+    },
+    {
+      "file": "prohibited_elements.cgm",
+      "sha256": "7be9ea527913a6655302eab48ee35a262ad9fda895a663280d463c94196890b0",
+      "expected": "invalid"
+    },
+    {
+      "file": "two_pictures.cgm",
+      "sha256": "cf0dc62fa24d8e9b555449502aa20a8792f70be5c8a59187c3abf0141b0bfa30",
+      "expected": "invalid"
+    },
+    {
+      "file": "primitive_outside_picture.cgm",
+      "sha256": "f5e69a7e2ef2d150788a6c2d0fcd79482b76053c601f1c22e91f2a14ef075f29",
+      "expected": "invalid"
+    },
+    {
+      "file": "bad_scaling_and_coding.cgm",
+      "sha256": "a97048778aa3b5bedadde7f1a6689316f613bbe3e2899f70d527d0a5877aa2da",
+      "expected": "invalid"
+    },
+    {
+      "file": "zero_width_extent.cgm",
+      "sha256": "8844cf699aadf83bd7fd1885eed17105f7b03e407cc596398023a725115e6935",
+      "expected": "invalid"
+    },
+    {
+      "file": "zero_height_clip.cgm",
+      "sha256": "4b6436bd030f08afb96e9789d244c0a75e962f725abe47fd1a559e930570a9d9",
+      "expected": "invalid"
+    },
+    {
+      "file": "bad_integer_precision.cgm",
+      "sha256": "c25d8ead4438c9c1d58ee05dd77047feb7f97ec9fef5b159a7122ba54d178343",
+      "expected": "invalid"
+    },
+    {
+      "file": "geometric_pattern.cgm",
+      "sha256": "011a0578e5107c8fb0e3d39c7067228c1fd868aed0caabc579a786862e6ced6a",
+      "expected": "invalid"
+    },
+    {
+      "file": "text_without_lists.cgm",
+      "sha256": "44c443be2aa3fb15d62622525b29e6a993d1f8da90cd676126105b20c5063bb4",
+      "expected": "invalid"
+    },
+    {
+      "file": "truncated_end.cgm",
+      "sha256": "2b1538a42065071d7104673d81d0ea4635c19ea11c3f06ac8788fe07e62c86a4",
+      "expected": "invalid"
+    }
+  ]
+}
