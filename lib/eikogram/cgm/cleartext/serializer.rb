@@ -204,6 +204,8 @@ module Eikogram
             case @spec.kind
             when :empty then nil
             when :string then format_string_parameter
+            when :application_structure, :application_structure_attribute
+              format_aps_parameters
             when :version then format_version_parameter
             when :precision then format_precision_parameter
             when :real_precision then format_real_precision_parameter
@@ -256,6 +258,15 @@ module Eikogram
           def format_string_parameter
             bytes = @cursor.read_string("string")
             @tokens << format_string(bytes)
+            nil
+          end
+
+          def format_aps_parameters
+            2.times { format_string_parameter }
+            return if @spec.kind == :application_structure_attribute
+
+            value = @cursor.read_signed(16, "APS inheritance")
+            @tokens << token_or_signed(Names::APS_INHERITANCE.key(value), value)
             nil
           end
 

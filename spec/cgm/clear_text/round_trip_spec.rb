@@ -46,6 +46,25 @@ RSpec.describe "Eikogram::Cgm::ClearText", ".serialize" do
     CGM
   end
 
+  it "keeps APS inheritance at 16 bits and preserves opaque attribute data" do
+    source = "INTEGERPREC 8; begaps 'id' 'grobject' 1; " \
+             "apsattr 'name' '\x00\xffA''s~~'; begapsbody; endaps;".b
+    text = round_trip(source)
+    expect(text).to include("BEGAPS 'id' 'grobject' APS;\n")
+    elements = Eikogram::Cgm.parse_cleartext(text).elements
+    expect(elements[1].parameters)
+      .to have_attributes(id: "id", type: "grobject", inheritance: 1)
+    expect(elements[2].parameters)
+      .to have_attributes(type: "name", record: "\x00\xffA's~".b)
+    expect(elements.last(2).map(&:identifier)).to eq([22, 23])
+  end
+
+  it "keeps symbol and APS delimiters distinct in counted element lists" do
+    source = "MFELEMLIST 'BEGSYMBOLINSTANCE BEGAPS ENDAPS ENDSYMBOLINSTANCE';"
+    record = [4, 0, 16, 0, 21, 0, 23, 0, 17].pack("n*")
+    expect(round_trip(source)).to eq("MFELEMLIST '#{record}';\n")
+  end
+
   it "uses compact decimals and a consistent unpadded exponent" do
     source = "VDCTYPE real; VDCREALPREC 1 11 52; " \
              "LINE (-0.0,+2.) (.1250,-.00001) (1e+016,1.25e-008); " \

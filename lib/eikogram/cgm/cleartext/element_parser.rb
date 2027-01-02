@@ -37,6 +37,8 @@ module Eikogram
           case @spec.kind
           when :empty then nil
           when :string then parse_string_parameter
+          when :application_structure, :application_structure_attribute
+            parse_aps_parameters
           when :version then parse_version_parameter
           when :precision then parse_precision_parameter
           when :real_precision then parse_real_precision_parameter
@@ -67,6 +69,19 @@ module Eikogram
         def parse_string_parameter
           bytes, = @cursor.string("string")
           Numbers.push_string(@out, bytes)
+          nil
+        end
+
+        # BEGAPS carries an id and type, APSATTR a type and opaque record.
+        # The inheritance enum has a fixed width even after INTEGERPREC.
+        def parse_aps_parameters
+          2.times { parse_string_parameter }
+          return if @spec.kind == :application_structure_attribute
+
+          value, offset = @cursor.enum_from_table(
+            Names::APS_INHERITANCE, "APS inheritance", preserve_numeric: true
+          )
+          Numbers.push_signed(@out, value, 16, offset, "APS inheritance")
           nil
         end
 
