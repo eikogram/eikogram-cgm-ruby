@@ -155,6 +155,38 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(style.octets).to eq(bytes)
   end
 
+  [
+    [16, 16, "abcdefgh"],
+    [17, 16, "one\ttwo\n"],
+    [16, 8, "\x80\xff\xfe\xfd".b],
+    [17, 24, "abcdefghijkl"],
+    [16, 32, "abcdefghijklmnop"],
+  ].each do |id, bits, bytes|
+    it "round-trips extended descriptor #{id} with #{bits}-bit integers" do
+      builder = CgmBuilder.new
+      builder.integer_precision(bits)
+      builder.element(2, id, bytes)
+      builder.end_metafile
+      text = Eikogram::Cgm.parse(builder.octets).to_cleartext
+      parsed = Eikogram::Cgm.parse_cleartext(text)
+      expect(parsed.to_binary).to eq(builder.octets)
+      expect(parsed.to_cleartext).to eq(text)
+    end
+  end
+
+  it "writes each extended style pair as signed integers" do
+    original = binary_document(2, 16, [1, -2, 3, -4].pack("s>*"))
+    expect(original.to_cleartext).to eq("INTSTYLEHATCH 1 -2 3 -4;\nENDMF;\n")
+  end
+
+  it "reports an incomplete binary style pair before emitting clear text" do
+    original = binary_document(2, 17, [1, 2, 3].pack("s>*"))
+    expect { original.to_cleartext }
+      .to raise_error(Eikogram::Cgm::ClearTextError) { |error|
+        expect(error.code).to eq(:malformed_binary_parameters)
+      }
+  end
+
   [[99, 0], [0, 77]].each do |horizontal, vertical|
     it "refuses to emit unreadable TEXTALIGN #{horizontal} #{vertical}" do
       octets = [horizontal, vertical, 0, 0].pack("s>s>l>l>")

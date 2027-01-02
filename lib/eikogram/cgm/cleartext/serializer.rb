@@ -561,11 +561,11 @@ module Eikogram
           end
 
           def format_interior_style
-            if @cursor.remaining_len == 2 * (@state.integer_bits / 8)
+            # Quoting the bytes can turn a valid extended style into an
+            # ordinary string. Emit every pair at the active integer width.
+            loop do
               format_integer_pair("interior style")
-            else
-              @tokens << format_string(@cursor.remaining_bytes)
-              @cursor.consume_rest
+              break if @cursor.empty?
             end
           end
 

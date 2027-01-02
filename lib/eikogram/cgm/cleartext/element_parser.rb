@@ -832,14 +832,19 @@ module Eikogram
 
         def parse_interior_style
           token = @cursor.peek
-          if token&.kind == :string && extended_style?(token.value)
+          if token&.kind == :string && legacy_extended_style?(token.value)
             return parse_raw_string
           end
 
-          parse_integer_pair("interior style")
+          loop do
+            parse_integer_pair("interior style")
+            break if @cursor.remaining < 2
+          end
         end
 
-        def extended_style?(bytes)
+        # Older writers quoted extended binary styles. Accept only records
+        # that are distinguishable from an ordinary quoted string.
+        def legacy_extended_style?(bytes)
           pair_size = 2 * (@state.integer_bits / 8)
           bytes.bytesize > pair_size && (bytes.bytesize % pair_size).zero? &&
             binary_payload?(bytes)
