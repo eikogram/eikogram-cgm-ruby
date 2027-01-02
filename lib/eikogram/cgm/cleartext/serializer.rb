@@ -8,6 +8,68 @@ module Eikogram
       # with the precision state in force at that element, one element per
       # line, terminated by a semicolon and a newline.
       class Serializer
+        # Canonical spelling is independent of the element layout. Names
+        # supplies uppercase mnemonics and vocabulary words. Separate tokens
+        # with a single space and tuple components with a bare comma. Keep
+        # string octets verbatim except for doubled apostrophes and tildes.
+        module Canonical
+          private
+
+          def render(name, tokens = [])
+            out = name.b
+            tokens.each { |token| out << " " << token }
+            out << ";\n"
+          end
+
+          def tuple(*components)
+            "(#{components.join(',')})"
+          end
+
+          def format_integer(value)
+            value.to_s
+          end
+
+          # Keep the round-tripping decimal digits of the decoded value.
+          # Use plain integers below 10^16 and normalize scientific notation
+          # to an uppercase E with no plus sign or exponent padding.
+          def format_float(value)
+            return "0" if value.zero?
+            if value.abs < 1e16 && value == value.to_i
+              return format_integer(value.to_i)
+            end
+
+            mantissa, exponent = value.to_s.split("e", 2)
+            return mantissa unless exponent
+
+            "#{mantissa.delete_suffix('.0')}E#{exponent.to_i}"
+          end
+
+          # A reduced fixed-point fraction has denominator 2^places.
+          # Multiplying its numerator by 5^places gives exact decimal digits.
+          def exact_decimal(value)
+            places = value.denominator.bit_length - 1
+            digits = (value.numerator.abs * (5**places)).to_s
+            sign = value.negative? ? "-" : ""
+            exponent = digits.size - places - 1
+            if exponent >= 16 || exponent < -4
+              digits = digits.sub(/0+\z/, "")
+              digits.insert(1, ".") if digits.size > 1
+              return "#{sign}#{digits}E#{exponent}"
+            end
+
+            digits = digits.rjust(places + 1, "0")
+            digits.insert(-places - 1, ".") if places.positive?
+            sign + digits
+          end
+
+          def format_string(bytes)
+            "'".b << bytes.gsub(/['~]/n) { |char| char * 2 } << "'"
+          end
+        end
+        private_constant :Canonical
+
+        include Canonical
+
         def initialize(document)
           @document = document
         end
@@ -23,15 +85,48 @@ module Eikogram
 
         private
 
-        def serialize_element(element, state)
+        def serialize_element(element, state, compact: false)
           spec = resolve_spec(element)
           cursor = Numbers::BinCursor.new(element.octets, element.offset)
+          if element.element_class == 1 && element.identifier == 12
+            return serialize_defaults(cursor, state)
+          end
+
           formatter = ElementFormatter.new(element, spec, cursor, state)
-          tokens, effect = formatter.format
+          tokens, effect = formatter.format(compact: compact)
           name = formatter.mnemonic || canonical_name(element, spec)
           text = render(name, tokens)
           apply_effect_or_raise(state, effect, element)
           text
+        end
+
+        def serialize_defaults(cursor, state)
+          frames = []
+          parser = Binary::Parser.new(cursor.data)
+          unless parser.defaults_record? { |frame| frames << frame }
+            raise cursor.error("invalid metafile defaults record")
+          end
+
+          defaults_block(frames, state, cursor.data) ||
+            render("BEGMFDEFAULTS", [format_string(cursor.data)])
+        end
+
+        # Formatting can round a real out of range or discard parameter
+        # bits even in a canonical frame. Expand only if the reader can
+        # reconstruct the entire record with the same starting state.
+        def defaults_block(frames, state, data)
+          local_state = state.dup
+          out = render("BEGMFDEFAULTS")
+          # Defaults have a lossless quoted form when compact decimal
+          # parameters cannot reproduce the record.
+          frames.each do |frame|
+            out << serialize_element(frame, local_state, compact: true)
+          end
+          out << render("ENDMFDEFAULTS")
+          elements = Parser.new(out).parse(initial_state: state).elements
+          out if elements.one? && elements.first.octets == data
+        rescue ClearTextError
+          nil
         end
 
         def resolve_spec(element)
@@ -56,16 +151,6 @@ module Eikogram
           "CLASS #{element.element_class} ELEMENT #{element.identifier}"
         end
 
-        def render(name, tokens)
-          out = +"".b
-          out << name
-          tokens.each do |token|
-            out << " "
-            out << token
-          end
-          out << ";\n"
-        end
-
         def apply_effect_or_raise(state, effect, element)
           return if effect.nil? || Effects.apply?(state, effect)
 
@@ -80,6 +165,8 @@ module Eikogram
         # transition that the element carries out after its parameters decode.
         # rubocop:disable-next Metrics/ClassLength
         class ElementFormatter
+          include Canonical
+
           attr_reader :mnemonic
 
           def initialize(element, spec, cursor, state)
@@ -92,7 +179,8 @@ module Eikogram
             @element_offset = element.offset
           end
 
-          def format
+          def format(compact: false)
+            @compact = compact
             effect = format_parameters
             effect = [:reset_picture] if @class.zero? && @id == 3
             ensure_consumed
@@ -116,6 +204,8 @@ module Eikogram
             case @spec.kind
             when :empty then nil
             when :string then format_string_parameter
+            when :application_structure, :application_structure_attribute
+              format_aps_parameters
             when :version then format_version_parameter
             when :precision then format_precision_parameter
             when :real_precision then format_real_precision_parameter
@@ -143,52 +233,24 @@ module Eikogram
 
           # -- tokens --------------------------------------------------------
 
+          def format_real(value, precision = @state.real_precision)
+            text = format_float(value.to_f)
+            return text if @compact || !precision.fixed?
+
+            scale = 1 << precision.fraction_bits
+            return text if (Rational(text) * scale).round == value * scale
+
+            exact_decimal(value)
+          end
+
           def token_or_signed(name, value)
-            name ? name.b : format_signed(value)
+            name ? name.b : format_integer(value)
           end
 
           def required_name(name, value, label)
             return name if name
 
             raise @cursor.error("unknown #{label} value #{value}")
-          end
-
-          def format_signed(value)
-            value.to_s.b
-          end
-
-          def format_unsigned(value)
-            value.to_s.b
-          end
-
-          def format_real(value)
-            return "0".b if value.zero?
-
-            absolute = value.abs
-            if absolute < 1e-6 || absolute >= 1e16
-              scientific(value)
-            elsif value == value.to_i
-              value.to_i.to_s.b
-            else
-              value.to_s.b
-            end
-          end
-
-          def scientific(value)
-            mantissa, exponent = value.to_s.split(/[eE]/, 2)
-            return value.to_s.b if exponent.nil?
-
-            "#{mantissa.sub(/\.0+\z/, '')}E#{exponent.to_i}".b
-          end
-
-          def format_string(bytes)
-            out = +"'".b
-            bytes.b.each_byte do |byte|
-              out << "'" if byte == 0x27
-              out << "~" if byte == 0x7e
-              out << byte
-            end
-            out << "'"
           end
 
           # -- parameter layouts ---------------------------------------------
@@ -199,9 +261,18 @@ module Eikogram
             nil
           end
 
+          def format_aps_parameters
+            2.times { format_string_parameter }
+            return if @spec.kind == :application_structure_attribute
+
+            value = @cursor.read_signed(16, "APS inheritance")
+            @tokens << token_or_signed(Names::APS_INHERITANCE.key(value), value)
+            nil
+          end
+
           def format_version_parameter
             value = @cursor.read_signed(@state.integer_bits, "version")
-            @tokens << format_signed(value)
+            @tokens << format_integer(value)
             nil
           end
 
@@ -209,7 +280,7 @@ module Eikogram
             value = @cursor.read_signed(@state.integer_bits, "precision")
             bits = Numbers.precision_bits(value)
             raise_unsupported_precision(value) if bits.nil?
-            @tokens << format_signed(value)
+            @tokens << format_integer(value)
             [@spec.apply, bits]
           end
 
@@ -228,8 +299,8 @@ module Eikogram
                                          "real precision width")
             precision = real_precision(form, first, second)
             @tokens << (form.zero? ? "FIXED".b : "FLOATING".b)
-            @tokens << format_signed(first)
-            @tokens << format_signed(second)
+            @tokens << format_integer(first)
+            @tokens << format_integer(second)
             real_precision_effect(precision)
           end
 
@@ -306,13 +377,13 @@ module Eikogram
           def format_colour_index_parameter
             value = @cursor.read_unsigned(@state.colour_index_bits,
                                           "colour index")
-            @tokens << format_unsigned(value)
+            @tokens << format_integer(value)
             nil
           end
 
           def format_index_parameter
             value = @cursor.read_signed(@state.index_bits, "index")
-            @tokens << format_signed(value)
+            @tokens << format_integer(value)
             nil
           end
 
@@ -389,7 +460,7 @@ module Eikogram
             case flag
             when 0 then "NOTFINAL".b
             when 1 then "FINAL".b
-            else format_signed(flag)
+            else format_integer(flag)
             end
           end
 
@@ -405,24 +476,20 @@ module Eikogram
           def format_vdc
             if @state.vdc_type == :integer
               value = @cursor.read_signed(@state.vdc_integer_bits, "VDC")
-              format_signed(value)
+              format_integer(value)
             else
               value = @cursor.read_real(@state.vdc_real_precision, "VDC")
-              format_real(value)
+              format_real(value, @state.vdc_real_precision)
             end
           end
 
           def format_point
-            x = format_vdc
-            y = format_vdc
-            out = +"(".b
-            out << x << "," << y << ")"
-            out
+            tuple(format_vdc, format_vdc)
           end
 
           def format_colour
             if @state.colour_selection_mode == :indexed
-              @tokens << format_unsigned(
+              @tokens << format_integer(
                 @cursor.read_unsigned(@state.colour_index_bits, "colour index"),
               )
             else
@@ -432,7 +499,7 @@ module Eikogram
 
           def format_direct_colour
             3.times do
-              @tokens << format_unsigned(
+              @tokens << format_integer(
                 @cursor.read_unsigned(@state.colour_bits, "colour component"),
               )
             end
@@ -443,11 +510,9 @@ module Eikogram
               red = read_cell(reader, spec.bits)
               green = read_cell(reader, spec.bits)
               blue = read_cell(reader, spec.bits)
-              @tokens << ["(", format_unsigned(red), ",",
-                          format_unsigned(green), ",", format_unsigned(blue),
-                          ")"].join.b
+              @tokens << tuple(red, green, blue)
             else
-              @tokens << format_unsigned(read_cell(reader, spec.bits))
+              @tokens << format_integer(read_cell(reader, spec.bits))
             end
           end
 
@@ -492,7 +557,7 @@ module Eikogram
           def format_data_record(kind)
             identifier = @cursor.read_signed(@state.integer_bits,
                                              "#{kind} identifier")
-            @tokens << format_signed(identifier)
+            @tokens << format_integer(identifier)
             record = @cursor.read_string("#{kind} data record")
             @tokens << format_string(record)
           end
@@ -509,28 +574,19 @@ module Eikogram
             return if @cursor.empty?
 
             value = @cursor.read_signed(@state.integer_bits, "identifier")
-            @tokens << format_signed(value)
+            @tokens << format_integer(value)
           end
 
           def format_raw_metafile_descriptor
             case @id
             when 10 then 2.times { format_direct_colour }
             when 11 then format_element_list
-            when 12 then format_defaults_record
             when 14 then format_raw_charset_list
             when 18
               format_integer_pair("segment priority", nonnegative: true)
             when 23 then format_string_list("symbol library name")
             else format_raw_fallback
             end
-          end
-
-          def format_defaults_record
-            unless Binary::Parser.new(@cursor.data).defaults_record?
-              raise @cursor.error("invalid metafile defaults record")
-            end
-
-            format_raw_fallback
           end
 
           def format_element_list
@@ -568,7 +624,7 @@ module Eikogram
                 raise @cursor.error("#{what} must be non-negative")
               end
 
-              @tokens << format_signed(value)
+              @tokens << format_integer(value)
             end
           end
 
@@ -627,7 +683,7 @@ module Eikogram
             format_index_parameter
             segment = @cursor.read_signed(@state.name_bits,
                                           "segment identifier")
-            @tokens << format_signed(segment)
+            @tokens << format_integer(segment)
             format_extent_parameter
           end
 
@@ -640,7 +696,7 @@ module Eikogram
             count.times { format_positive_integer("gap width") }
             count.times do
               value = @cursor.read_signed(@state.integer_bits, "line type")
-              @tokens << format_signed(value)
+              @tokens << format_integer(value)
             end
           end
 
@@ -650,7 +706,7 @@ module Eikogram
               raise @cursor.error("#{what} must be positive")
             end
 
-            @tokens << format_signed(value)
+            @tokens << format_integer(value)
             value
           end
 
@@ -677,8 +733,8 @@ module Eikogram
             index = @cursor.read_signed(@state.index_bits, "bundle index")
             line_type = @cursor.read_signed(@state.index_bits, "line type")
             width = @cursor.read_real(@state.real_precision, "line width")
-            @tokens << format_signed(index)
-            @tokens << format_signed(line_type)
+            @tokens << format_integer(index)
+            @tokens << format_integer(line_type)
             @tokens << format_real(width)
             format_colour
           end
@@ -687,8 +743,8 @@ module Eikogram
             index = @cursor.read_signed(@state.index_bits, "bundle index")
             marker_type = @cursor.read_signed(@state.index_bits, "marker type")
             size = @cursor.read_real(@state.real_precision, "marker size")
-            @tokens << format_signed(index)
-            @tokens << format_signed(marker_type)
+            @tokens << format_integer(index)
+            @tokens << format_integer(marker_type)
             @tokens << format_real(size)
             format_colour
           end
@@ -701,8 +757,8 @@ module Eikogram
                                         "character spacing")
             expansion = @cursor.read_real(@state.real_precision,
                                           "character expansion")
-            @tokens << format_signed(index)
-            @tokens << format_signed(font)
+            @tokens << format_integer(index)
+            @tokens << format_integer(font)
             @tokens << required_name(
               Names.vocabulary_name(:text_precisions, precision), precision,
               "text precision"
@@ -715,7 +771,7 @@ module Eikogram
           def format_raw_fill_representation
             index = @cursor.read_signed(@state.index_bits, "bundle index")
             style = @cursor.read_signed(@state.index_bits, "interior style")
-            @tokens << format_signed(index)
+            @tokens << format_integer(index)
             @tokens << required_name(
               Names.vocabulary_name(:interior_styles, style), style,
               "interior style"
@@ -723,16 +779,16 @@ module Eikogram
             format_colour
             pattern = @cursor.read_signed(@state.index_bits, "pattern index")
             hatch = @cursor.read_signed(@state.index_bits, "hatch index")
-            @tokens << format_signed(pattern)
-            @tokens << format_signed(hatch)
+            @tokens << format_integer(pattern)
+            @tokens << format_integer(hatch)
           end
 
           def format_raw_edge_representation
             index = @cursor.read_signed(@state.index_bits, "bundle index")
             edge_type = @cursor.read_signed(@state.index_bits, "edge type")
             width = @cursor.read_real(@state.real_precision, "edge width")
-            @tokens << format_signed(index)
-            @tokens << format_signed(edge_type)
+            @tokens << format_integer(index)
+            @tokens << format_integer(edge_type)
             @tokens << format_real(width)
             format_colour
           end
@@ -743,10 +799,10 @@ module Eikogram
             ny = @cursor.read_signed(@state.integer_bits, "ny")
             local = @cursor.read_signed(@state.integer_bits,
                                         "local colour precision")
-            @tokens << format_signed(index)
-            @tokens << format_signed(nx)
-            @tokens << format_signed(ny)
-            @tokens << format_signed(local)
+            @tokens << format_integer(index)
+            @tokens << format_integer(nx)
+            @tokens << format_integer(ny)
+            @tokens << format_integer(local)
             validate_dimensions(nx, ny, "negative pattern dimensions")
             spec = Numbers::CellSpec.from_local(@state, local,
                                                 @element_offset)
@@ -805,9 +861,9 @@ module Eikogram
                                        "cell representation mode")
             validate_dimensions(nx, ny, "negative cell array dimensions")
             validate_cell_mode(mode)
-            @tokens << format_signed(nx)
-            @tokens << format_signed(ny)
-            @tokens << format_signed(local)
+            @tokens << format_integer(nx)
+            @tokens << format_integer(ny)
+            @tokens << format_integer(local)
             spec = Numbers::CellSpec.from_local(@state, local,
                                                 @element_offset)
             read_cell_rows(nx, ny, spec)
@@ -841,7 +897,7 @@ module Eikogram
 
           def format_raw_gdp
             gdp_id = @cursor.read_signed(@state.integer_bits, "GDP identifier")
-            @tokens << format_signed(gdp_id)
+            @tokens << format_integer(gdp_id)
             @tokens << format_point until @cursor.empty?
           end
 

@@ -12,10 +12,12 @@ module Eikogram
           @bytes = octets.b
         end
 
-        def parse
+        # A defaults block checked in isolation inherits the precision and
+        # mode settings in force where the writer encountered the record.
+        def parse(initial_state: nil)
           lexer = Lexer.new(@bytes)
           raw_elements = lexer.group(lexer.lex)
-          state = State.defaults
+          state = initial_state&.dup || State.defaults
           elements = []
           while (raw = raw_elements.shift)
             if raw.mnemonic == "ENDMFDEFAULTS"
@@ -180,7 +182,7 @@ module Eikogram
             [value, token.offset]
           end
 
-          def real(what, preserve_integer: false)
+          def real(what, preserve_integer: false, fixed: false)
             token = next_token(what)
             unless token.kind == :number
               wrong(token.offset, "expected a real number for #{what}")
@@ -188,7 +190,7 @@ module Eikogram
             if preserve_integer
               value = Numbers.parse_integer_literal(token.value)
             end
-            value ||= Numbers.parse_real_literal(token.value)
+            value ||= Numbers.parse_real_literal(token.value, fixed: fixed)
             if value.nil?
               raise ClearTextError.build(:invalid_number, token.offset,
                                          text: token.value)
