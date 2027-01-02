@@ -71,7 +71,7 @@ module Eikogram
           spec = resolve_spec(element)
           cursor = Numbers::BinCursor.new(element.octets, element.offset)
           if element.element_class == 1 && element.identifier == 12
-            return serialize_defaults(cursor, state.dup)
+            return serialize_defaults(cursor, state)
           end
 
           formatter = ElementFormatter.new(element, spec, cursor, state)
@@ -93,18 +93,16 @@ module Eikogram
             render("BEGMFDEFAULTS", [format_string(cursor.data)])
         end
 
-        # A block recreates canonical frames. Keep the quoted record for
-        # opaque defaults or unusual framing that the block would lose.
+        # Formatting can round a real out of range or discard parameter
+        # bits even in a canonical frame. Expand only if the reader can
+        # reconstruct the entire record with the same starting state.
         def defaults_block(frames, state, data)
+          local_state = state.dup
           out = render("BEGMFDEFAULTS")
-          frames.each do |frame|
-            wire = Binary::Framer.encode(frame.element_class, frame.identifier,
-                                         frame.octets)
-            return unless wire == data.byteslice(frame.offset, frame.total)
-
-            out << serialize_element(frame, state)
-          end
+          frames.each { |frame| out << serialize_element(frame, local_state) }
           out << render("ENDMFDEFAULTS")
+          elements = Parser.new(out).parse(initial_state: state).elements
+          out if elements.one? && elements.first.octets == data
         rescue ClearTextError
           nil
         end

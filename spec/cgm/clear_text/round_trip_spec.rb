@@ -75,6 +75,33 @@ RSpec.describe "Eikogram::Cgm::ClearText", ".serialize" do
     expect(round_trip(source)).to eq(source)
   end
 
+  it "keeps defaults quoted when a rounded line width exceeds its range" do
+    width = [0x7fffffff, 0xffffffff].pack("N2")
+    record = Eikogram::Cgm::Binary::Framer.encode(5, 3, width)
+    source = "REALPREC FIXED 32 32;\nBEGMFDEFAULTS '#{record}';\n".b
+    expect(round_trip(source)).to eq(source)
+  end
+
+  it "keeps defaults quoted when a readable line width loses a fraction bit" do
+    width = [0x40000000, 1].pack("N2")
+    record = Eikogram::Cgm::Binary::Framer.encode(5, 3, width)
+    source = "REALPREC FIXED 32 32;\nBEGMFDEFAULTS '#{record}';\n".b
+    expect(round_trip(source)).to eq(source)
+  end
+
+  it "checks the block from the incoming colour mode and keeps changes local" do
+    source = <<~CGM
+      COLRMODE DIRECT;
+      BEGMFDEFAULTS;
+      LINECOLR 1 2 3;
+      COLRMODE INDEXED;
+      LINECOLR 4;
+      ENDMFDEFAULTS;
+      LINECOLR 5 6 7;
+    CGM
+    expect(round_trip(source)).to eq(source)
+  end
+
   it "writes defaults with inherited precisions and local state changes" do
     source = "INDEXPREC 8; begmfdefaults/ linetype 2; VDCINTEGERPREC 8; " \
              "CHARHEIGHT 7; endmfdefaults/ CHARHEIGHT 256;"

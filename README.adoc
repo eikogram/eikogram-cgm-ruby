@@ -220,8 +220,8 @@ again produces identical bytes. The writer uses the following conventions.
 * Quote strings with apostrophes, doubling embedded apostrophes and tildes.
   Preserve all other string bytes, including line breaks.
 * Write metafile defaults between `BEGMFDEFAULTS` and `ENDMFDEFAULTS` with
-  local precision changes. Keep the quoted record for opaque defaults or
-  binary framing that the block would lose.
+  local precision changes. Keep the quoted record unless reading the block
+  reproduces every byte of the original parameters and framing.
 
 == WebCGM 2.1 validation
 

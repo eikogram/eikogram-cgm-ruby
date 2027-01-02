@@ -12,10 +12,12 @@ module Eikogram
           @bytes = octets.b
         end
 
-        def parse
+        # A defaults block checked in isolation inherits the precision and
+        # mode settings in force where the writer encountered the record.
+        def parse(initial_state: nil)
           lexer = Lexer.new(@bytes)
           raw_elements = lexer.group(lexer.lex)
-          state = State.defaults
+          state = initial_state&.dup || State.defaults
           elements = []
           while (raw = raw_elements.shift)
             if raw.mnemonic == "ENDMFDEFAULTS"
