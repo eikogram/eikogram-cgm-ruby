@@ -249,6 +249,9 @@ rake spec
 rake rubocop
 ----
 
-The specifications build every fixture octet by octet with the generator in
-`spec/support/cgm_builder.rb`, which restates the encoding independently of
-the library; no third-party metafile participates in the suite.
+The specifications build synthetic metafiles octet by octet with
+`spec/support/cgm_builder.rb`, independently of the library. The binary
+round-trip spec also uses the manifest and all `ok` fixtures from
+https://github.com/eikogram/eikogram-cgm-testsuite/tree/6d904f6b3c56e0ab21cecf79426fa78660f6d44b[cgm-testsuite],
+stored under `spec/fixtures/cgm-testsuite`. Set `CGM_TESTSUITE` to the root
+of another checkout to run the same checks against its corpus.

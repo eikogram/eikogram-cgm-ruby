@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "digest"
+require "json"
 require "spec_helper"
 
 # The round trip exercises the parser, document and binary writer together.
@@ -11,14 +13,44 @@ RSpec.describe "Canonical binary CGM round trip" do
     end
   end
 
+  def parse_complete(octets)
+    document = Eikogram::Cgm.parse(octets)
+    expect(document.to_binary).to eq(octets)
+    document
+  end
+
   def round_trip(octets)
-    original = Eikogram::Cgm.parse(octets)
+    original = parse_complete(octets)
     first = original.to_binary(canonical: true)
-    reparsed = Eikogram::Cgm.parse(first)
+    reparsed = parse_complete(first)
 
     expect(contents(reparsed)).to eq(contents(original))
     expect(reparsed.to_binary(canonical: true)).to eq(first)
     reparsed
+  end
+
+  describe "cgm-testsuite" do
+    def self.each_complete_fixture
+      suite = ENV.fetch("CGM_TESTSUITE") do
+        File.expand_path("../../../fixtures/cgm-testsuite", __dir__)
+      end
+      manifest = File.join(suite, "expectations/manifest.json")
+      JSON.parse(File.read(manifest)).fetch("fixtures").each do |path, entry|
+        next unless entry.fetch("status") == "ok"
+
+        yield File.join(suite, "corpus", path), entry
+      end
+    end
+
+    # The manifest checks framing. Even an undecodable parameter list
+    # (as in long-form-headers.cgm) must survive the round trip intact.
+    each_complete_fixture do |path, entry|
+      it "writes stable bytes for #{File.basename(path)}" do
+        octets = File.binread(path)
+        expect(Digest::SHA256.hexdigest(octets)).to eq(entry.fetch("sha256"))
+        expect(round_trip(octets).count).to eq(entry.fetch("elements"))
+      end
+    end
   end
 
   %i[minimal precision_switch real_vdc floating_vdc framing].each do |fixture|
