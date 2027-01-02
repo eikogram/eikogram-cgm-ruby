@@ -502,8 +502,10 @@ what)
           def read_fixed_real(precision, what)
             whole_part = read_signed(precision.whole_bits, what)
             fraction_part = read_unsigned(precision.fraction_bits, what)
-            denom = 2.0**precision.fraction_bits
-            whole_part.to_f + (fraction_part.to_f / denom)
+            # Combine the signed fields before rounding to Float. Converting
+            # a wide fraction first can cancel a negative whole part to zero.
+            denom = 1 << precision.fraction_bits
+            ((whole_part * denom) + fraction_part).fdiv(denom)
           end
 
           def read_floating_real(precision, what)

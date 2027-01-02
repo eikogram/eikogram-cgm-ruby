@@ -4,6 +4,9 @@
 # is the hand-written metafile of the reference test suite; the malformed
 # inputs exercise each clear-text fault with its byte offset.
 module ClearTextFixtures
+  METAFILES = %i[sample precision_eight precision_sixteen real_vdc
+                 comments_and_escapes extended].freeze
+
   module_function
 
   def sample
@@ -74,6 +77,51 @@ module ClearTextFixtures
       "TEXT (2,2) FINAL 'a~~b~'c';\n" \
       "ENDPIC;\n" \
       "ENDMF;"
+  end
+
+  # The rest of the inventory, including packed rows in both colour modes
+  # and a second picture that restores the default modes and VDC width.
+  def extended
+    <<~CGM
+      BEGMF 'extended'; MFVERSION 4; NOOP;
+      COLRINDEXPREC 8; MAXCOLRINDEX 255; COLRVALUEEXT 0 0 0 255 255 255;
+      MFELEMLIST 'DrawingPlus, line TEXT'; NAMEPREC 16;
+      BEGMFDEFAULTS; LINETYPE 2; ENDMFDEFAULTS;
+      FONTLIST 'A' 'B'; CHARSETLIST STD94 'A'; CHARCODING EXTD8BIT;
+      MAXVDCEXT -10 -10 100 100; SEGPRIEXT 0 255; COLRMODEL 1;
+      COLRCALIB 'cal'; FONTPROP 'prop'; GLYPHMAP 'map';
+      SYMBOLLIBLIST 'lib1' 'lib2'; PICDIR 'dir';
+      BEGPIC 'indexed'; SCALEMODE METRIC .25; MARKERSIZEMODE ABS;
+      DEVVP 0 0 10 10; DEVVPMODE FRACTION; DEVVPMAP FORCED CENTER TOP;
+      LINEREP 1 2 .5 3; MARKERREP 2 3 1 4; TEXTREP 1 2 CHAR 0 1 5;
+      FILLREP 1 PAT 6 2 1; EDGEREP 1 2 1.5 7;
+      INTSTYLEHATCH 1 2; INTSTYLEGEOPAT 3 4;
+      PATTABLE 1 3 2 2 0 1 2 3 2 1;
+      BEGPICBODY; VDCINTEGERPREC 8; VDCREALPREC FLOATING 8 23;
+      AUXCOLR 3; TRANSPARENCY OFF; CLIPRECT 0 0 10 10; CLIP ON;
+      LINECLIPMODE ON; MARKERCLIPMODE OFF; EDGECLIPMODE ON;
+      NEWREGION 0 0 5 5; SAVEPRIMCONT; RESPRIMCONT;
+      BEGSEG 1; BEGFIG; BEGCOMPOLINE;
+      INCRDISJTLINE 1 2 -1 3; ENDCOMPOLINE; ENDFIG; ENDSEG;
+      BEGSYMBOLINSTANCE 2; INCRMARKER 1 2 3 4; ENDSYMBOLINSTANCE;
+      BEGCOMPOTEXTPATH; RESTRTEXT 10 5 0 0 NOTFINAL 'A';
+      APNDTEXT 1 2 FINAL 'B'; ENDCOMPOTEXTPATH;
+      INCRPOLYGONSET 1 1 VIS 2 0 INVIS 0 2 CLOSEVIS;
+      CELLARRAY 0 0 2 2 2 0 2 2 4 0 1 2 3; GDP 1 0 0 2 3;
+      ARC3PT 1 0 0 1 -1 0; ARC3PTCLOSE 1 0 0 1 -1 0 CHORD;
+      ARCCTR 0 0 1 0 0 1 2; ARCCTRCLOSE 0 0 1 0 0 1 2 PIE;
+      ELLIPARC 0 0 2 0 0 1 1 0 0 1;
+      ELLIPARCCLOSE 0 0 2 0 0 1 1 0 0 1 CHORD;
+      LINEINDEX 1; MARKERINDEX 2; MARKERTYPE 1; MARKERSIZE 3; MARKERCOLR 4;
+      TEXTINDEX 1; TEXTFONTINDEX 2; TEXTPREC STROKE; CHAREXPAN 1.5;
+      CHARSPACE -.25; CHARSETINDEX 1; ALTCHARSETINDEX 2;
+      FILLINDEX 1; HATCHINDEX 2; PATINDEX 3; EDGEINDEX 4;
+      ESCAPE -42 'record'; MESSAGE ACTION 'msg'; APPLDATA 3 'app'; ENDPIC;
+      BEGPIC 'direct'; COLRMODE DIRECT; BACKCOLR 255 255 255;
+      BEGPICBODY; MARKERSIZE .5;
+      CELLARRAY 0 0 256 256 256 0 1 2 3 (1,0,1) (0,1,0);
+      ENDPIC; ENDMF;
+    CGM
   end
 
   def malformed_cases
