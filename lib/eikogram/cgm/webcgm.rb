@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "webcgm/application_structures"
+
 module Eikogram
   module Cgm
     # WebCGM 2.1 profile validation over the parsed CGM element model.
@@ -13,8 +15,8 @@ module Eikogram
     # metric scaling mode, the basic 8-bit character coding announcer, the
     # metafile description's ProfileId, ProfileEd and ColourClass keywords,
     # non-zero VDC extents and clip rectangles, the permitted precision
-    # values, and the font/character-set list requirements when graphical text
-    # is present.
+    # values and colour models, font references and text lists, and the
+    # structure of version 4 application structures and their attributes.
     module WebCGM
       # The typed codes of the profile diagnostics, as snake-case Symbols.
       module DiagnosticCode
@@ -49,6 +51,9 @@ module Eikogram
         PROHIBITED_INTERIOR_STYLE = :prohibited_interior_style
         MISSING_FONT_LIST = :missing_font_list
         MISSING_CHARACTER_SET_LIST = :missing_character_set_list
+        INVALID_APPLICATION_STRUCTURE = :invalid_application_structure
+        INVALID_FONT_INDEX = :invalid_font_index
+        INVALID_COLOUR_MODEL = :invalid_colour_model
         ALL = [
           NON_BINARY_ENCODING, MISSING_BEGIN_METAFILE, MISSING_END_METAFILE,
           MISSING_METAFILE_VERSION, UNSUPPORTED_METAFILE_VERSION,
@@ -61,7 +66,8 @@ module Eikogram
           PROHIBITED_ELEMENT, ELEMENT_REQUIRES_VERSION, UNKNOWN_ELEMENT,
           INVALID_VDC_EXTENT, INVALID_CLIP_RECTANGLE, INVALID_PRECISION,
           PROHIBITED_INTERIOR_STYLE, MISSING_FONT_LIST,
-          MISSING_CHARACTER_SET_LIST
+          MISSING_CHARACTER_SET_LIST, INVALID_APPLICATION_STRUCTURE,
+          INVALID_FONT_INDEX, INVALID_COLOUR_MODEL
         ].freeze
 
         module_function
@@ -155,7 +161,8 @@ module Eikogram
           [1, 19] => 3, [1, 20] => 3, [1, 21] => 3, [1, 22] => 3,
           [1, 23] => 3,
           [2, 16] => 3, [2, 17] => 3,
-          [1, 24] => 4
+          [1, 24] => 4, [0, 21] => 4, [0, 22] => 4, [0, 23] => 4,
+          [9, 1] => 4
         }.freeze
 
         # GLOBAL READ-ONLY: the profile tables are deep-frozen once here —
@@ -187,10 +194,10 @@ module Eikogram
         private
 
         def reset_scan
-          @version = nil
+          @version = @document.version
           @seen = { version: 0, description: 0, scaling: 0, charcoding: 0,
                     mflist: 0 }
-          @seen_font_list = false
+          @font_count = 0
           @seen_charset_list = false
           @has_text = false
           @begin_metafile = false
@@ -200,6 +207,10 @@ module Eikogram
           @end_picture_count = 0
           @in_picture = false
           @in_body = false
+          @structures = ApplicationStructures.new do |offset, message|
+            @report.error(DiagnosticCode::INVALID_APPLICATION_STRUCTURE,
+                          offset, message)
+          end
         end
 
         def check_encoding
@@ -233,6 +244,7 @@ module Eikogram
           check_prohibited(element)
           check_required_version(element)
           check_delimiter(element, index)
+          @structures.check(element, in_body: @in_body)
           check_primitive_placement(element)
           validate_rules(element)
           @state.reset_picture! if key(element) == [0, 3]
@@ -302,14 +314,14 @@ module Eikogram
 
         def begin_picture
           @picture_count += 1
-          if @picture_count == 1
-            @in_picture = true
-          else
-            @report.error(
-              DiagnosticCode::MULTIPLE_PICTURES, @offset,
-              "WebCGM 2.1 permits exactly one picture per metafile"
-            )
-          end
+          @in_picture = true
+          @in_body = false
+          return if @picture_count == 1
+
+          @report.error(
+            DiagnosticCode::MULTIPLE_PICTURES, @offset,
+            "WebCGM 2.1 permits exactly one picture per metafile"
+          )
         end
 
         def begin_picture_body
@@ -320,7 +332,7 @@ module Eikogram
               "BEGIN PICTURE BODY appears outside a picture"
             )
           end
-          if @body_count > 1
+          if @in_body
             @report.error(
               DiagnosticCode::DUPLICATE_ELEMENT, @offset,
               "BEGIN PICTURE BODY appears more than once"
@@ -365,33 +377,32 @@ module Eikogram
         # rubocop:disable-next Metrics/MethodLength, Metrics/CyclomaticComplexity
         def validate_metafile_descriptor(element, cursor)
           case element.identifier
-          when 1 then validate_metafile_version(cursor)
-          when 2 then validate_metafile_description(cursor)
+          when 1 then validate_metafile_version(element.parameters)
+          when 2 then validate_metafile_description(element.parameters)
           when 3 then validate_vdc_type(cursor)
           when 4 then validate_integer_precision(cursor)
           when 5 then read_real_precision(cursor, false)
           when 6 then validate_index_precision(cursor)
-          when 7 then validate_colour_precision(cursor)
+          when 7, 8 then validate_colour_precision(element.parameters)
           when 11 then validate_metafile_element_list
-          when 13 then @seen_font_list = true
+          when 13 then record_fonts(element.parameters)
           when 14 then @seen_charset_list = true
           when 15 then validate_character_coding(cursor)
           when 16 then validate_name_precision(cursor)
+          when 19 then validate_colour_model(element.parameters)
           end
         end
 
-        def validate_metafile_version(cursor)
+        def validate_metafile_version(parameters)
           @seen[:version] += 1
           duplicate_metafile_version if @seen[:version] > 1
-          value = read_signed(cursor, @state.integer_bits, "version")
-          return if value.nil?
-
-          @version = value
+          value = parameters.version if parameters.is_a?(Parameters::Version)
           return if (1..4).cover?(value)
 
           @report.error(
             DiagnosticCode::UNSUPPORTED_METAFILE_VERSION, @offset,
-            "WebCGM 2.1 permits metafile versions 1 to 4; found #{value}"
+            "WebCGM 2.1 permits metafile versions 1 to 4; " \
+            "found #{value || 'a malformed version'}"
           )
         end
 
@@ -402,14 +413,10 @@ module Eikogram
           )
         end
 
-        def validate_metafile_description(cursor)
+        def validate_metafile_description(parameters)
           @seen[:description] += 1
           duplicate_description if @seen[:description] > 1
-          bytes = read_string(cursor, "description")
-          return if bytes.nil?
-
-          text = description_text(bytes)
-          validate_description_keywords(text)
+          validate_description_keywords(description_keywords(parameters))
         end
 
         def duplicate_description
@@ -419,8 +426,11 @@ module Eikogram
           )
         end
 
-        def description_text(bytes)
-          bytes.dup.force_encoding(Encoding::UTF_8).scrub.downcase
+        def description_keywords(parameters)
+          return [] unless parameters.is_a?(Parameters::CharacterString)
+
+          parameters.value.dup.force_encoding(Encoding::UTF_8).scrub.downcase
+            .split(/[\s",;]+/)
         end
 
         def validate_description_keywords(text)
@@ -498,19 +508,22 @@ module Eikogram
           @state.index_bits = bits if bits
         end
 
-        def validate_colour_precision(cursor)
-          value = read_signed(cursor, @state.integer_bits, "colour precision")
-          return if value.nil?
+        def validate_colour_precision(parameters)
+          return if parameters.is_a?(Parameters::Precision) &&
+            [8, 16].include?(parameters.bits)
 
-          unless [8, 16].include?(value)
-            @report.error(
-              DiagnosticCode::INVALID_PRECISION, @offset,
-              "COLOUR PRECISION #{value} is not permitted in WebCGM binary " \
-              "metafiles (8 or 16)"
-            )
-          end
-          bits = precision_bits(value)
-          @state.colour_bits = bits if bits
+          @report.error(
+            DiagnosticCode::INVALID_PRECISION, @offset,
+            "#{@name} must be 8 or 16 bits in WebCGM binary metafiles"
+          )
+        end
+
+        def validate_colour_model(parameters)
+          return if parameters.is_a?(Parameters::Index) &&
+            [1, 6, 7, 8].include?(parameters.value)
+
+          @report.error(DiagnosticCode::INVALID_COLOUR_MODEL, @offset,
+                        "COLOUR MODEL must be 1, 6, 7 or 8 in WebCGM 2.1")
         end
 
         def validate_character_coding(cursor)
@@ -658,8 +671,13 @@ module Eikogram
         end
 
         def validate_attribute(element, cursor)
-          return unless element.identifier == 22
+          case element.identifier
+          when 10 then validate_font_index(element.parameters)
+          when 22 then validate_interior_style(cursor)
+          end
+        end
 
+        def validate_interior_style(cursor)
           value = read_signed(cursor, @state.integer_bits, "interior style")
           return unless value == 5
 
@@ -667,6 +685,20 @@ module Eikogram
             DiagnosticCode::PROHIBITED_INTERIOR_STYLE, @offset,
             "the geometric pattern interior style is prohibited by WebCGM 2.1"
           )
+        end
+
+        def record_fonts(parameters)
+          return unless parameters.is_a?(Parameters::FontList)
+
+          @font_count += parameters.fonts.size
+        end
+
+        def validate_font_index(parameters)
+          return if parameters.is_a?(Parameters::Index) &&
+            parameters.value.between?(1, @font_count)
+
+          @report.error(DiagnosticCode::INVALID_FONT_INDEX, @offset,
+                        "TEXT FONT INDEX must refer to a FONT LIST entry")
         end
 
         def read_real_precision(cursor, vdc)
@@ -705,12 +737,6 @@ module Eikogram
           nil
         end
 
-        def read_string(cursor, what)
-          cursor.read_string(what)
-        rescue ClearTextError
-          nil
-        end
-
         def read_vdc(cursor)
           if @state.vdc_type == :real
             read_real(cursor, @state.vdc_real_precision, "VDC")
@@ -742,6 +768,7 @@ module Eikogram
         end
 
         def validate_required
+          @structures.finish
           validate_metafile_delimiters
           validate_required_descriptors
           validate_required_picture
@@ -806,7 +833,7 @@ module Eikogram
         def validate_required_text_lists
           return unless @has_text
 
-          unless @seen_font_list
+          if @font_count.zero?
             @report.error(
               DiagnosticCode::MISSING_FONT_LIST, 0,
               "FONT LIST is required when the metafile contains graphical text"
