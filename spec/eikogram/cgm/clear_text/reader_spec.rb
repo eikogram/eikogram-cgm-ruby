@@ -84,6 +84,17 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(points.map(&:to_h)).to eq([{ x: 2, y: -30 }, { x: 0.5, y: 0 }])
   end
 
+  {
+    "2." => 2.0, "+2." => 2.0, "-3.E1" => -30.0, "2.E-1" => 0.2,
+    ".5" => 0.5, ".125E+1" => 1.25
+  }.each do |literal, value|
+    it "reads #{literal} as a double-precision line width" do
+      text = "REALPREC FLOATING 11 52; LINEWIDTH #{literal};"
+      width = Eikogram::Cgm.parse_cleartext(text).elements.last
+      expect(width.octets).to eq([value].pack("G"))
+    end
+  end
+
   it "accumulates signed deltas from the first point of an incremental line" do
     text = "VDCTYPE 0; INCRLINE (1,2) (-3,+4) (1,-1);"
     points = Eikogram::Cgm.parse_cleartext(text).elements.last.parameters.points

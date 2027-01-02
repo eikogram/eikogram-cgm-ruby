@@ -365,7 +365,9 @@ what)
         def parse_real_literal(text)
           return nil if text.nil? || text.include?("#")
 
-          value = Float(text, exception: false)
+          # Ruby before 3.4 requires a fractional digit in 2. and 2.E-1.
+          normalized = text.sub(/(?<=\d)\.(?=[Ee]|\z)/, ".0")
+          value = Float(normalized, exception: false)
           value if value&.finite?
         end
 
