@@ -69,13 +69,17 @@ RSpec.describe "CGM to SVG loss ledger", type: :feature do
   end
 
   it "declares degenerate descriptors and incomplete primitives" do
-    result = Eikogram::Cgm.parse_cleartext(<<~CGM).to_svg
-      BEGMF 'm'; BEGPIC 'p'; VDCEXT 1 1 1 2; SCALEMODE METRIC 0;
-      BEGPICBODY; DISJTLINE 0 0 1 1 2 2; POLYGONSET 0 0 VIS 1 1 CLOSEVIS;
-      ENDPIC; ENDMF;
-    CGM
+    # Binary input: the clear-text reader rejects an unpaired endpoint itself.
+    builder = CgmBuilder.new.begin_metafile("m").begin_picture("p")
+    builder.vdc_extent(1, 1, 1, 2).scaling_mode(1, 0).begin_picture_body
+    builder.element(4, 2, [0, 0, 1, 1, 2, 2].pack("n*"))
+    builder.element(4, 8, [0, 0, 1, 1, 1, 3].pack("n*"))
+    document = Eikogram::Cgm.parse(builder.end_picture.end_metafile.octets)
+    expect(document.errors).to be_empty
+    result = document.to_svg
     expect(result.losses.map(&:name))
       .to eq(["VDC EXTENT", "SCALING MODE", "DISJOINT POLYLINE", "POLYGON SET"])
+    expect(result.losses[2].reason).to eq("expected pairs of points")
     expect(result.svg).to include('viewBox="0 0 32767 32767">')
     expect(result.svg).not_to include("<path")
   end

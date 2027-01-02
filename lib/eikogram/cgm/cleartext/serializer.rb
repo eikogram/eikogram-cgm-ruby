@@ -25,10 +25,10 @@ module Eikogram
 
         def serialize_element(element, state)
           spec = resolve_spec(element)
-          name = canonical_name(element, spec)
           cursor = Numbers::BinCursor.new(element.octets, element.offset)
           formatter = ElementFormatter.new(element, spec, cursor, state)
           tokens, effect = formatter.format
+          name = formatter.mnemonic || canonical_name(element, spec)
           text = render(name, tokens)
           apply_effect_or_raise(state, effect, element)
           text
@@ -80,6 +80,8 @@ module Eikogram
         # transition that the element carries out after its parameters decode.
         # rubocop:disable-next Metrics/ClassLength
         class ElementFormatter
+          attr_reader :mnemonic
+
           def initialize(element, spec, cursor, state)
             @class = element.element_class
             @id = element.identifier
@@ -135,7 +137,7 @@ module Eikogram
             when :ellipse then format_ellipse_parameter
             when :text then format_text_parameter
             when :restricted_text then format_restricted_text_parameter
-            when :font_list then format_font_list_parameter
+            when :font_list then format_string_list("font name")
             when :raw then format_raw_parameter
             end
           end
@@ -144,6 +146,12 @@ module Eikogram
 
           def token_or_signed(name, value)
             name ? name.b : format_signed(value)
+          end
+
+          def required_name(name, value, label)
+            return name if name
+
+            raise @cursor.error("unknown #{label} value #{value}")
           end
 
           def format_signed(value)
@@ -255,6 +263,9 @@ module Eikogram
             value = @cursor.read_signed(@state.integer_bits,
                                         "enumerated value")
             name = Names.vocabulary_name(@spec.vocabulary, value)
+            unless Names.preserve_numeric_enum?(@spec, @class, @id)
+              required_name(name, value, @spec.name)
+            end
             @tokens << token_or_signed(name, value)
             enum_effect(value)
           end
@@ -336,7 +347,12 @@ module Eikogram
           end
 
           def format_point_list_parameter
-            @tokens << format_point until @cursor.empty?
+            # A disjoint polyline holds whole segments: read points in pairs,
+            # so that an unpaired endpoint is rejected as truncated.
+            step = @class == 4 && @id == 2 ? 2 : 1
+            until @cursor.empty?
+              step.times { @tokens << format_point }
+            end
             nil
           end
 
@@ -383,9 +399,9 @@ module Eikogram
             end
           end
 
-          def format_font_list_parameter
+          def format_string_list(what)
             until @cursor.empty?
-              @tokens << format_string(@cursor.read_string("font name"))
+              @tokens << format_string(@cursor.read_string(what))
             end
             nil
           end
@@ -460,9 +476,31 @@ module Eikogram
             when 2 then format_raw_picture_descriptor
             when 4 then format_raw_primitive
             when 5 then format_raw_attribute
+            when 6 then format_data_record("escape")
+            when 7 then format_external
             else format_raw_fallback
             end
             nil
+          end
+
+          def format_external
+            return format_data_record("application") if @id == 2
+
+            format_named_integer(Names::MESSAGE_ACTIONS, "message action")
+            format_string_parameter
+          end
+
+          def format_named_integer(table, label)
+            value = @cursor.read_signed(@state.integer_bits, label)
+            @tokens << required_name(table.key(value), value, label)
+          end
+
+          def format_data_record(kind)
+            identifier = @cursor.read_signed(@state.integer_bits,
+                                             "#{kind} identifier")
+            @tokens << format_signed(identifier)
+            record = @cursor.read_string("#{kind} data record")
+            @tokens << format_string(record)
           end
 
           def format_raw_delimiter
@@ -483,8 +521,60 @@ module Eikogram
           def format_raw_metafile_descriptor
             case @id
             when 10 then 2.times { format_direct_colour }
+            when 11 then format_element_list
+            when 12 then format_defaults_record
             when 14 then format_raw_charset_list
+            when 18
+              format_integer_pair("segment priority", nonnegative: true)
+            when 23 then format_string_list("symbol library name")
             else format_raw_fallback
+            end
+          end
+
+          def format_defaults_record
+            unless Binary::Parser.new(@cursor.data).defaults_record?
+              raise @cursor.error("invalid metafile defaults record")
+            end
+
+            format_raw_fallback
+          end
+
+          def format_element_list
+            if Names.legacy_element_set?(@cursor.remaining_bytes)
+              return format_raw_fallback
+            end
+
+            count = @cursor.read_element_list_count(@state)
+            unless count
+              raise @cursor.error("element count does not match the list")
+            end
+
+            names = Array.new(count) do
+              entry = @cursor.read_element_list_entry(@state)
+              unless entry
+                raise @cursor.error("invalid element class or identifier")
+              end
+
+              Names.element_list_name(*entry)
+            end
+            if names.empty? || names.include?(nil)
+              unless Numbers.binary_payload?(@cursor.data)
+                raise @cursor.error("ambiguous binary element list")
+              end
+
+              return format_raw_fallback
+            end
+            @tokens << format_string(names.join(" "))
+          end
+
+          def format_integer_pair(what, nonnegative: false)
+            2.times do
+              value = @cursor.read_signed(@state.integer_bits, what)
+              if nonnegative && value.negative?
+                raise @cursor.error("#{what} must be non-negative")
+              end
+
+              @tokens << format_signed(value)
             end
           end
 
@@ -492,8 +582,9 @@ module Eikogram
             until @cursor.empty?
               designator = @cursor.read_signed(@state.integer_bits,
                                                "character set designator")
-              @tokens << token_or_signed(
-                Names.charset_designator_name(designator), designator
+              @tokens << required_name(
+                Names.charset_designator_name(designator), designator,
+                "character set designator"
               )
               tail = @cursor.read_string("character set tail")
               @tokens << format_string(tail)
@@ -515,9 +606,58 @@ module Eikogram
             when 13 then format_raw_text_representation
             when 14 then format_raw_fill_representation
             when 15 then format_raw_edge_representation
+            when 16, 17 then format_interior_style
             when 18 then format_pattern_table
             else format_raw_fallback
             end
+          end
+
+          def format_interior_style
+            # Keep the legacy pair form where it is lossless. Mixed-width
+            # definitions need the index, name and VDC field layouts.
+            pair_size = 2 * (@state.integer_bits / 8)
+            unless (@cursor.remaining_len % pair_size).zero?
+              return format_hatch_definition if @id == 16
+
+              return format_geometric_pattern
+            end
+
+            loop do
+              format_integer_pair("interior style")
+              break if @cursor.empty?
+            end
+          end
+
+          def format_geometric_pattern
+            @mnemonic = "GEOPATDEF"
+            format_index_parameter
+            segment = @cursor.read_signed(@state.name_bits,
+                                          "segment identifier")
+            @tokens << format_signed(segment)
+            format_extent_parameter
+          end
+
+          def format_hatch_definition
+            @mnemonic = "HATCHSTYLEDEF"
+            format_index_parameter
+            format_named_integer(Names::HATCH_STYLES, "hatch style")
+            5.times { @tokens << format_vdc }
+            count = format_positive_integer("hatch line count")
+            count.times { format_positive_integer("gap width") }
+            count.times do
+              value = @cursor.read_signed(@state.integer_bits, "line type")
+              @tokens << format_signed(value)
+            end
+          end
+
+          def format_positive_integer(what)
+            value = @cursor.read_signed(@state.integer_bits, what)
+            unless value.positive?
+              raise @cursor.error("#{what} must be positive")
+            end
+
+            @tokens << format_signed(value)
+            value
           end
 
           def format_raw_device_viewport
@@ -531,12 +671,12 @@ module Eikogram
                                          "viewport horizontal mapping")
             third = @cursor.read_signed(@state.integer_bits,
                                         "viewport vertical mapping")
-            @tokens << token_or_signed(Names.viewport_mapping_name(first),
-                                       first)
-            @tokens << token_or_signed(Names.viewport_alignment_name(second),
-                                       second)
-            @tokens << token_or_signed(Names.viewport_vertical_name(third),
-                                       third)
+            @tokens << required_name(Names.viewport_mapping_name(first),
+                                     first, "viewport mapping")
+            @tokens << required_name(Names.viewport_alignment_name(second),
+                                     second, "horizontal viewport alignment")
+            @tokens << required_name(Names.viewport_vertical_name(third),
+                                     third, "vertical viewport alignment")
           end
 
           def format_raw_line_representation
@@ -569,8 +709,9 @@ module Eikogram
                                           "character expansion")
             @tokens << format_signed(index)
             @tokens << format_signed(font)
-            @tokens << token_or_signed(
-              Names.vocabulary_name(:text_precisions, precision), precision
+            @tokens << required_name(
+              Names.vocabulary_name(:text_precisions, precision), precision,
+              "text precision"
             )
             @tokens << format_real(spacing)
             @tokens << format_real(expansion)
@@ -581,8 +722,9 @@ module Eikogram
             index = @cursor.read_signed(@state.index_bits, "bundle index")
             style = @cursor.read_signed(@state.index_bits, "interior style")
             @tokens << format_signed(index)
-            @tokens << token_or_signed(
-              Names.vocabulary_name(:interior_styles, style), style
+            @tokens << required_name(
+              Names.vocabulary_name(:interior_styles, style), style,
+              "interior style"
             )
             format_colour
             pattern = @cursor.read_signed(@state.index_bits, "pattern index")
@@ -743,14 +885,21 @@ module Eikogram
                                    "continuous horizontal alignment")
             cv = @cursor.read_real(@state.real_precision,
                                    "continuous vertical alignment")
-            @tokens << token_or_signed(Names.horizontal_alignment_name(h), h)
-            @tokens << token_or_signed(Names.vertical_alignment_name(v), v)
+            horizontal = Names.horizontal_alignment_name(h)
+            vertical = Names.vertical_alignment_name(v)
+            unless horizontal && vertical
+              raise @cursor.error("unknown text alignment (#{h}, #{v})")
+            end
+
+            @tokens << horizontal << vertical
             @tokens << format_real(ch)
             @tokens << format_real(cv)
           end
 
           def format_raw_fallback
-            data = @cursor.remaining_bytes
+            # A missing name may be discovered partway through a list.
+            # Preserve the complete element, including any fields already read.
+            data = @cursor.data
             @tokens << format_string(data) unless data.empty?
             @cursor.consume_rest
           end

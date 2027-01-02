@@ -17,7 +17,7 @@ module Eikogram
     # General-purpose value types
     autoload :Precision, "eikogram/cgm/precision"
 
-    # The binary encoding reader of ISO/IEC 8632-3
+    # The binary encoding reader and writer of ISO/IEC 8632-3
     autoload :Binary, "eikogram/cgm/binary"
 
     # The clear-text encoding reader and writer of ISO/IEC 8632-4

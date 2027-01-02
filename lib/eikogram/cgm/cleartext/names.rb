@@ -13,7 +13,42 @@ module Eikogram
         # whose deltas accumulate into absolute points.
         Resolved = Data.define(:element_class, :identifier, :incremental)
 
+        # Class -1 identifiers in METAFILE ELEMENT LIST, in numeric order.
+        ELEMENT_SETS = %w[DRAWINGSET DRAWINGPLUS VERSION2 EXTDPRIM
+                          VERSION2GKSM VERSION3 VERSION4].freeze
+
         class << self
+          # Unknown numeric codes survive binary decoding with a decode
+          # error. State switches and boolean indicators need known values.
+          # The catalogue also uses on_off for the three clipping modes.
+          def preserve_numeric_enum?(spec, klass, id)
+            return false if spec.apply
+            return true unless spec.vocabulary == :on_off
+
+            klass == 3 && (7..9).cover?(id)
+          end
+
+          # Older documents can carry a single length-prefixed set name
+          # verbatim in the quoted parameter instead of counted index pairs.
+          def legacy_element_set?(bytes)
+            bytes.getbyte(0) == bytes.bytesize - 1 &&
+              ELEMENT_SETS.include?(bytes.byteslice(1..))
+          end
+
+          def element_list_entry(name)
+            set = ELEMENT_SETS.index(normalized(name))
+            return [-1, set] if set
+
+            resolved = lookup(name)
+            [resolved.element_class, resolved.identifier] if resolved
+          end
+
+          def element_list_name(klass, id)
+            return canonical_name(klass, id) unless klass == -1
+
+            ELEMENT_SETS[id] unless id.negative?
+          end
+
           # Resolve a normalized clear-text element name (upper-cased, with
           # underscores and dollar signs removed; this method normalizes any
           # input again).
@@ -470,14 +505,16 @@ module Eikogram
         CLOSE_TYPES = { "PIE" => 0, "CHORD" => 1 }.freeze
         CLOSE_TYPE_NAMES = { 0 => "PIE", 1 => "CHORD" }.freeze
 
-        CHARSET_DESIGNATORS = {
-          "STD94" => 1, "ISO646" => 1, "STD96" => 2, "STD94MULTIBYTE" => 3,
-          "STD96MULTIBYTE" => 4, "COMPLETECODE" => 5
-        }.freeze
+        MESSAGE_ACTIONS = { "NOACTION" => 0, "ACTION" => 1 }.freeze
+        HATCH_STYLES = { "PARALLEL" => 0, "CROSSHATCH" => 1 }.freeze
+
+        # Designator zero has no mnemonic in this vocabulary.
         CHARSET_DESIGNATOR_NAMES = {
-          1 => "STD94", 2 => "STD96", 3 => "STD94MULTIBYTE",
+          0 => "0", 1 => "STD94", 2 => "STD96", 3 => "STD94MULTIBYTE",
           4 => "STD96MULTIBYTE", 5 => "COMPLETECODE"
         }.freeze
+        CHARSET_DESIGNATORS = CHARSET_DESIGNATOR_NAMES.invert
+          .merge("ISO646" => 1).freeze
 
         VIEWPORT_MAPPINGS = { "NOTFORCED" => 0, "FORCED" => 1 }.freeze
         VIEWPORT_MAPPING_NAMES = { 0 => "NOTFORCED", 1 => "FORCED" }.freeze

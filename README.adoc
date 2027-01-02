@@ -51,6 +51,9 @@ end
 # Reproduce the metafile byte for byte.
 File.binwrite("copy.cgm", document.to_binary)
 
+# Normalize the binary framing.
+File.binwrite("canonical.cgm", document.to_binary(canonical: true))
+
 # Parse a clear-text metafile (ISO/IEC 8632-4). Unlike the binary parser,
 # malformed clear text raises Eikogram::Cgm::ClearTextError with the byte offset.
 text_document = Eikogram::Cgm.parse_cleartext(File.read("drawing.cgmtext"))
@@ -161,6 +164,15 @@ byte for byte: the header forms, the partition boundaries, the padding
 octets and the parameter octets all survive. The specifications assert this
 invariant for every fixture, including the fixtures that exercise the long
 form and its partitions.
+
+`document.to_binary(canonical: true)` or `Eikogram::Cgm::Binary.serialize(document)`
+rebuilds the framing from each element's parameter octets. The writer uses
+short form through 30 octets, then long form with partitions of up to
+32,767 octets, filling each partition before starting the next. It adds
+one zero byte after each odd-length short list or partition. The parameter
+octets retain the precision in force at each element, including any
+mid-stream changes. Reading and writing the canonical output again gives
+identical bytes.
 
 == Errors
 
@@ -274,6 +286,9 @@ rake spec
 rake rubocop
 ----
 
-The specifications build every fixture octet by octet with the generator in
-`spec/support/cgm_builder.rb`, which restates the encoding independently of
-the library; no third-party metafile participates in the suite.
+The specifications build synthetic metafiles octet by octet with
+`spec/support/cgm_builder.rb`, independently of the library. The binary
+round-trip spec also uses the manifest and all `ok` fixtures from
+https://github.com/eikogram/eikogram-cgm-testsuite/tree/6d904f6b3c56e0ab21cecf79426fa78660f6d44b[cgm-testsuite],
+stored under `spec/fixtures/cgm-testsuite`. Set `CGM_TESTSUITE` to the root
+of another checkout to run the same checks against its corpus.

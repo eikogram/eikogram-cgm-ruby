@@ -107,7 +107,38 @@ module Eikogram
 
         # The integer widths that the precision elements admit.
         def precision_bits(value)
-          [8, 16, 24, 32].include?(value) ? value : nil
+          value if Precision.integer?(value)
+        end
+
+        def signed_range_bits(minimum, maximum)
+          return unless minimum < maximum
+
+          Precision::BIT_WIDTHS.find do |bits|
+            limit = 1 << (bits - 1)
+            minimum >= -limit && maximum < limit
+          end
+        end
+
+        def colour_range_bits(maximum)
+          return unless maximum.positive?
+
+          Precision::BIT_WIDTHS.find { |bits| maximum < (1 << bits) }
+        end
+
+        # Single and double precision guarantee 6 and 15 significant decimal
+        # digits respectively. The binary decoder handles normal values only.
+        def real_range_precision(minimum, maximum, digits)
+          return unless minimum < maximum && digits.between?(1, Float::DIG)
+
+          bounds = [minimum.abs, maximum.abs]
+          return if bounds.any? { |n| n.positive? && n < Float::MIN }
+
+          single = bounds.all? do |n|
+            n.zero? || n.between?(2.0**-126, (2.0 - (2.0**-23)) * (2.0**127))
+          end
+          return Precision::Real.floating(8, 23) if single && digits <= 6
+
+          Precision::Real.floating(11, 52)
         end
 
         def push_signed(out, value, bits, offset, what)
@@ -365,8 +396,16 @@ what)
         def parse_real_literal(text)
           return nil if text.nil? || text.include?("#")
 
-          value = Float(text, exception: false)
+          # Ruby before 3.4 requires a fractional digit in 2. and 2.E-1.
+          normalized = text.sub(/(?<=\d)\.(?=[Ee]|\z)/, ".0")
+          value = Float(normalized, exception: false)
           value if value&.finite?
+        end
+
+        # Printable text and format effectors alone must always go through
+        # the clear-text grammar, even when the length fits a binary record.
+        def binary_payload?(bytes)
+          bytes.match?(/[\x00-\x07\x0e-\x1f\x7f]/n)
         end
 
         # A binary cursor over one parameter list, with the error offsets of
@@ -435,6 +474,21 @@ what)
 
             sign_bit = 1 << (bits - 1)
             raw.nobits?(sign_bit) ? raw : raw - (1 << bits)
+          end
+
+          # A quoted binary element list must contain exactly the declared
+          # number of class/identifier pairs at the current precisions.
+          def read_element_list_count(state)
+            return if remaining_len < state.integer_bits / 8
+
+            count = read_signed(state.integer_bits, "element count")
+            count if count * 2 * (state.index_bits / 8) == remaining_len
+          end
+
+          def read_element_list_entry(state)
+            klass = read_signed(state.index_bits, "element class")
+            id = read_signed(state.index_bits, "element identifier")
+            [klass, id] if klass.between?(-1, 15) && id.between?(0, 127)
           end
 
           def read_real(precision, what)

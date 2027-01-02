@@ -38,7 +38,7 @@ module Eikogram
         # and its parameter tokens.
         RawElement = Data.define(
           :element_class, :identifier, :incremental, :name, :name_offset,
-          :end_offset, :tokens
+          :end_offset, :tokens, :mnemonic
         )
 
         def initialize(bytes)
@@ -66,10 +66,6 @@ module Eikogram
             name = name_lexeme.value
             name_offset = name_lexeme.offset
             index += 1
-            if name == "ENDMFDEFAULTS"
-              index = skip_end_mf_defaults(lexemes, index, name_offset, name)
-              next
-            end
             resolved = Names.lookup(name)
             spec = resolved &&
               Catalogue.resolve(resolved.element_class,
@@ -80,7 +76,7 @@ module Eikogram
             end
             tokens, terminator_end, index =
               collect_tokens(lexemes, index, spec, name, name_offset)
-            elements << raw_element(resolved, spec, name_offset, terminator_end,
+            elements << raw_element(resolved, spec, name_lexeme, terminator_end,
                                     tokens)
           end
           elements
@@ -141,6 +137,8 @@ module Eikogram
 
         def lex_numeric(out, index)
           text, next_index = lex_number(index)
+          raise_invalid_number(index) if invalid_number_suffix?(next_index)
+
           out << Lexeme.new(kind: :number, value: text, offset: index)
           next_index
         end
@@ -253,7 +251,7 @@ module Eikogram
 
           text << "#"
           index, count = scan_hex_digits(text, index + 1)
-          raise_invalid_number(start) if count.zero? || trailing_based?(index)
+          raise_invalid_number(start) if count.zero?
 
           [text, index]
         end
@@ -263,9 +261,6 @@ module Eikogram
               EXPONENT_MARKERS.include?(@bytes.getbyte(index))
             text << "E"
             index = scan_exponent(text, index + 1, start)
-            raise_invalid_number(start) if trailing_exponent?(index)
-          elsif trailing_exponent?(index)
-            raise_invalid_number(start)
           end
           [text, index]
         end
@@ -330,18 +325,12 @@ module Eikogram
           [index, count]
         end
 
-        def trailing_based?(index)
+        def invalid_number_suffix?(index)
           return false if index >= @len
 
           byte = @bytes.getbyte(index)
-          alphanumeric?(byte) || byte == 0x2e
-        end
-
-        def trailing_exponent?(index)
-          return false if index >= @len
-
-          byte = @bytes.getbyte(index)
-          alphanumeric?(byte) || byte == 0x2e || byte == 0x23
+          alphanumeric?(byte) || SIGN_MARKERS.include?(byte) ||
+            byte == 0x2e || byte == 0x23
         end
 
         def raise_invalid_number(start)
@@ -380,25 +369,6 @@ module Eikogram
             element: "element",
             detail: "an element must start with an element name"
           )
-        end
-
-        def skip_end_mf_defaults(lexemes, index, name_offset, name)
-          depth = 0
-          loop do
-            if index >= lexemes.size
-              raise ClearTextError.build(
-                :missing_element_terminator, name_offset, element: name
-              )
-            end
-            lexeme = lexemes[index]
-            depth += 1 if lexeme.kind == :lparen
-            depth -= 1 if lexeme.kind == :rparen
-            if lexeme.kind == :terminator && depth.zero?
-              return index + 1
-            end
-
-            index += 1
-          end
         end
 
         def collect_tokens(lexemes, index, spec, name, name_offset)
@@ -443,7 +413,7 @@ module Eikogram
         def token_step(lexeme, spec, tokens, last_was_comma, depth, index)
           case lexeme.kind
           when :comma
-            if last_was_comma
+            if last_was_comma || tokens.empty? || tokens.last.kind == :lparen
               raise ClearTextError.build(:omitted_parameter, lexeme.offset)
             end
 
@@ -453,6 +423,10 @@ module Eikogram
                                 offset: lexeme.offset)
             [false, depth + 1, index + 1]
           when :rparen
+            if last_was_comma
+              raise ClearTextError.build(:omitted_parameter, lexeme.offset)
+            end
+
             new_depth = depth - 1
             if new_depth.negative?
               raise ClearTextError.build(
@@ -471,13 +445,14 @@ module Eikogram
           end
         end
 
-        def raw_element(resolved, spec, name_offset, end_offset, tokens)
+        def raw_element(resolved, spec, name_lexeme, end_offset, tokens)
           RawElement.new(
             element_class: resolved.element_class,
             identifier: resolved.identifier,
             incremental: resolved.incremental,
             name: spec.name,
-            name_offset: name_offset,
+            mnemonic: name_lexeme.value,
+            name_offset: name_lexeme.offset,
             end_offset: end_offset,
             tokens: tokens,
           )
