@@ -54,6 +54,20 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     defaults.octets
   end
 
+  let(:real_hatch) do
+    builder = CgmBuilder.new
+    builder.begin_metafile("m")
+    builder.vdc_type(:real)
+    builder.begin_picture("p")
+    directions = [10, 0, 0, 10, 10].map { |v| builder.encode_vdc(v) }.join
+    builder.element(2, 16, [1, 0].pack("s>*") + directions +
+                           [1, 1, 1].pack("s>*"))
+    builder.begin_picture_body
+    builder.end_picture
+    builder.end_metafile
+    Eikogram::Cgm.parse(builder.octets)
+  end
+
   it "matches the binary elements from the delimiters through class 6" do
     document = Eikogram::Cgm.parse_cleartext(source)
     expect(document).to be_valid
@@ -74,6 +88,93 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     elements = Eikogram::Cgm.parse_cleartext(text).elements
     expect(elements[1].octets).to eq("\x80\x00".b)
     expect(elements[2].octets).to eq("\x7f\xff\x00\xff".b + ("x" * 255))
+  end
+
+  [
+    ["APPLDATA 1 'hi'", 7, 2, "\x00\x01\x02hi"],
+    ["MESSAGE NOACTION 'hi'", 7, 1, "\x00\x00\x02hi"],
+    ["MESSAGE ACTION 'it''s'", 7, 1, "\x00\x01\x04it's"],
+    ["INTEGERPREC -32768, 32767", 1, 4, [16].pack("n")],
+    ["INDEXPREC -32768, 32767", 1, 6, [16].pack("n")],
+    ["NAMEPREC -128, 127", 1, 16, [8].pack("n")],
+    ["COLRPREC 255", 1, 7, [8].pack("n")],
+    ["COLRINDEXPREC 127", 1, 8, [8].pack("n")],
+    ["VDCINTEGERPREC -32768, 32767", 3, 1, [16].pack("n")],
+    ["GEOPATDEF 1 5 (0,0) (10,10)", 2, 17, [1, 5, 0, 0, 10, 10].pack("n*")],
+    ["HATCHSTYLEDEF 1 PARALLEL 10 0 0 10 10 1 1 1", 2, 16,
+     [1, 0, 10, 0, 0, 10, 10, 1, 1, 1].pack("n*")],
+    ["HATCHSTYLEDEF -2 CROSSHATCH 1 0 0 1 5 2 3 2 1 -2", 2, 16,
+     [-2, 1, 1, 0, 0, 1, 5, 2, 3, 2, 1, -2].pack("s>*")],
+  ].each do |text, klass, id, bytes|
+    it "matches the binary twin of #{text}" do
+      original = binary_document(klass, id, bytes)
+      parsed = Eikogram::Cgm.parse_cleartext("#{text}; ENDMF;")
+      expect(parsed.elements.first.parameters)
+        .to eq(original.elements.first.parameters)
+      expect(parsed.to_binary).to eq(original.to_binary)
+      expect(Eikogram::Cgm.parse_cleartext(original.to_cleartext).to_binary)
+        .to eq(original.to_binary)
+    end
+  end
+
+  [
+    ["REALPREC -511.0, 511.0, 7", 1, 5, 11, 52],
+    ["VDCREALPREC 0.0, 1.0, 4", 3, 2, 8, 23],
+    ["REALPREC 0, 1, 4", 1, 5, 8, 23],
+    ["REALPREC -1E40 1E40 4", 1, 5, 11, 52],
+    ["REALPREC 2#1 16#8 23", 1, 5, 8, 23],
+  ].each do |text, klass, id, exponent, mantissa|
+    it "matches the binary precision of #{text}" do
+      original = binary_document(klass, id, [1, exponent, mantissa].pack("n*"))
+      parsed = Eikogram::Cgm.parse_cleartext("#{text}; ENDMF;")
+      expect(parsed.elements.first.parameters.precision)
+        .to have_attributes(form: :floating, exponent_bits: exponent,
+                            mantissa_bits: mantissa)
+      expect(parsed.to_binary).to eq(original.to_binary)
+      expect(Eikogram::Cgm.parse_cleartext(original.to_cleartext).to_binary)
+        .to eq(original.to_binary)
+    end
+  end
+
+  it "round-trips a hatch with five real VDC fields" do
+    expect(real_hatch).to be_valid
+    expect(real_hatch.elements[3].octets.bytesize).to eq(30)
+    serialized = real_hatch.to_cleartext
+    expect(Eikogram::Cgm.parse_cleartext(serialized).to_binary)
+      .to eq(real_hatch.to_binary)
+  end
+
+  it "keeps real and VDC ranges independent in mixed-width definitions" do
+    text = <<~CGM
+      VDCTYPE REAL; REALPREC -511 511 7; INDEXPREC -128 127;
+      VDCREALPREC 0.0 1.0 4; GEOPATDEF 1 5 (0,0) (.5,1); LINEWIDTH 1.25;
+    CGM
+    doc = Eikogram::Cgm.parse_cleartext(text)
+    pattern = [1, 5, 0, 0, 0.5, 1].pack("cs>g4")
+    expect(doc.elements[-2].octets).to eq(pattern)
+    expect(doc.elements.last.octets).to eq([1.25].pack("G"))
+    expect(Eikogram::Cgm.parse_cleartext(doc.to_cleartext).to_binary)
+      .to eq(doc.to_binary)
+  end
+
+  it "encodes real hatch directions and duty cycle at the VDC precision" do
+    text = "VDCTYPE REAL; HATCHSTYLEDEF 1 PARALLEL 10 0 0 10 10 1 1 1;"
+    expect(Eikogram::Cgm.parse_cleartext(text).elements.last.octets)
+      .to eq(real_hatch.elements[3].octets)
+  end
+
+  it "uses each declared range for subsequent fields" do
+    text = <<~CGM
+      INTEGERPREC -128 127; INDEXPREC -32769 32767; NAMEPREC -128 127;
+      VDCINTEGERPREC -128 127; GEOPATDEF 1 5 (0,0) (10,10);
+      APPLDATA -1 'a'; COLRINDEXPREC 65535; LINECOLR 513;
+    CGM
+    doc = Eikogram::Cgm.parse_cleartext(text)
+    expect(doc.elements[4].octets).to eq("\x00\x00\x01\x05\x00\x00\x0a\x0a".b)
+    expect(doc.elements[5].octets).to eq("\xff\x01a".b)
+    expect(doc.elements.last.octets).to eq("\x02\x01".b)
+    expect(Eikogram::Cgm.parse_cleartext(doc.to_cleartext).to_binary)
+      .to eq(doc.to_binary)
   end
 
   it "rejects a truncated escape data record when producing clear text" do
@@ -398,6 +499,22 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
 
   [
     ["SEGPRIEXT banana 'x' (1);", :wrong_parameters, 10],
+    ["APPLDATA 1;", :missing_parameter, 0],
+    ["MESSAGE UNKNOWN 'hi';", :unknown_enum_value, 8],
+    ["MESSAGE 2 'hi';", :unknown_enum_value, 8],
+    ["MESSAGE ACTION 1;", :wrong_parameters, 15],
+    ["APPLDATA 1 'hi' 'extra';", :too_many_parameters, 16],
+    ["GEOPATDEF 1 5;", :missing_parameter, 0],
+    ["HATCHSTYLEDEF 1 0;", :missing_parameter, 0],
+    ["HATCHSTYLEDEF 1 PARALLEL 1 0 0 1 5 0;", :value_out_of_range, 35],
+    ["HATCHSTYLEDEF 1 PARALLEL 1 0 0 1 5 1 0 1;", :value_out_of_range, 37],
+    ["HATCHSTYLEDEF 1 PARALLEL 1 0 0 1 5 2 1 1 1;", :missing_parameter, 0],
+    ["INDEXPREC 5 -5;", :unsupported_precision, 10],
+    ["INTEGERPREC -2147483649 0;", :unsupported_precision, 12],
+    ["COLRPREC -1;", :unsupported_precision, 9],
+    ["REALPREC 1.0 -1.0 4;", :value_out_of_range, 9],
+    ["REALPREC -1 1 0;", :value_out_of_range, 9],
+    ["REALPREC -1 1 16;", :value_out_of_range, 9],
     ["SEGPRIEXT 1;", :missing_parameter, 0],
     ["SEGPRIEXT 1 2 3;", :too_many_parameters, 14],
     ["SEGPRIEXT -1 2;", :value_out_of_range, 10],

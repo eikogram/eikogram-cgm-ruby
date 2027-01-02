@@ -25,10 +25,10 @@ module Eikogram
 
         def serialize_element(element, state)
           spec = resolve_spec(element)
-          name = canonical_name(element, spec)
           cursor = Numbers::BinCursor.new(element.octets, element.offset)
           formatter = ElementFormatter.new(element, spec, cursor, state)
           tokens, effect = formatter.format
+          name = formatter.mnemonic || canonical_name(element, spec)
           text = render(name, tokens)
           apply_effect_or_raise(state, effect, element)
           text
@@ -80,6 +80,8 @@ module Eikogram
         # transition that the element carries out after its parameters decode.
         # rubocop:disable-next Metrics/ClassLength
         class ElementFormatter
+          attr_reader :mnemonic
+
           def initialize(element, spec, cursor, state)
             @class = element.element_class
             @id = element.identifier
@@ -468,17 +470,31 @@ module Eikogram
             when 2 then format_raw_picture_descriptor
             when 4 then format_raw_primitive
             when 5 then format_raw_attribute
-            when 6 then format_raw_escape
+            when 6 then format_data_record("escape")
+            when 7 then format_external
             else format_raw_fallback
             end
             nil
           end
 
-          def format_raw_escape
+          def format_external
+            return format_data_record("application") if @id == 2
+
+            format_named_integer(Names::MESSAGE_ACTIONS, "message action")
+            format_string_parameter
+          end
+
+          def format_named_integer(table, label)
+            value = @cursor.read_signed(@state.integer_bits, label)
+            @tokens << required_name(table.key(value), value, label)
+          end
+
+          def format_data_record(kind)
             identifier = @cursor.read_signed(@state.integer_bits,
-                                             "escape identifier")
+                                             "#{kind} identifier")
             @tokens << format_signed(identifier)
-            @tokens << format_string(@cursor.read_string("escape data record"))
+            record = @cursor.read_string("#{kind} data record")
+            @tokens << format_string(record)
           end
 
           def format_raw_delimiter
@@ -591,12 +607,51 @@ module Eikogram
           end
 
           def format_interior_style
-            # Quoting the bytes can turn a valid extended style into an
-            # ordinary string. Emit every pair at the active integer width.
+            # Keep the legacy pair form where it is lossless. Mixed-width
+            # definitions need the index, name and VDC field layouts.
+            pair_size = 2 * (@state.integer_bits / 8)
+            unless (@cursor.remaining_len % pair_size).zero?
+              return format_hatch_definition if @id == 16
+
+              return format_geometric_pattern
+            end
+
             loop do
               format_integer_pair("interior style")
               break if @cursor.empty?
             end
+          end
+
+          def format_geometric_pattern
+            @mnemonic = "GEOPATDEF"
+            format_index_parameter
+            segment = @cursor.read_signed(@state.name_bits,
+                                          "segment identifier")
+            @tokens << format_signed(segment)
+            format_extent_parameter
+          end
+
+          def format_hatch_definition
+            @mnemonic = "HATCHSTYLEDEF"
+            format_index_parameter
+            format_named_integer(Names::HATCH_STYLES, "hatch style")
+            5.times { @tokens << format_vdc }
+            count = format_positive_integer("hatch line count")
+            count.times { format_positive_integer("gap width") }
+            count.times do
+              value = @cursor.read_signed(@state.integer_bits, "line type")
+              @tokens << format_signed(value)
+            end
+          end
+
+          def format_positive_integer(what)
+            value = @cursor.read_signed(@state.integer_bits, what)
+            unless value.positive?
+              raise @cursor.error("#{what} must be positive")
+            end
+
+            @tokens << format_signed(value)
+            value
           end
 
           def format_raw_device_viewport

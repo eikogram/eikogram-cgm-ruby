@@ -107,7 +107,38 @@ module Eikogram
 
         # The integer widths that the precision elements admit.
         def precision_bits(value)
-          [8, 16, 24, 32].include?(value) ? value : nil
+          value if Precision.integer?(value)
+        end
+
+        def signed_range_bits(minimum, maximum)
+          return unless minimum < maximum
+
+          Precision::BIT_WIDTHS.find do |bits|
+            limit = 1 << (bits - 1)
+            minimum >= -limit && maximum < limit
+          end
+        end
+
+        def colour_range_bits(maximum)
+          return unless maximum.positive?
+
+          Precision::BIT_WIDTHS.find { |bits| maximum < (1 << bits) }
+        end
+
+        # Single and double precision guarantee 6 and 15 significant decimal
+        # digits respectively. The binary decoder handles normal values only.
+        def real_range_precision(minimum, maximum, digits)
+          return unless minimum < maximum && digits.between?(1, Float::DIG)
+
+          bounds = [minimum.abs, maximum.abs]
+          return if bounds.any? { |n| n.positive? && n < Float::MIN }
+
+          single = bounds.all? do |n|
+            n.zero? || n.between?(2.0**-126, (2.0 - (2.0**-23)) * (2.0**127))
+          end
+          return Precision::Real.floating(8, 23) if single && digits <= 6
+
+          Precision::Real.floating(11, 52)
         end
 
         def push_signed(out, value, bits, offset, what)

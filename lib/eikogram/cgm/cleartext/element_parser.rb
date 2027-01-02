@@ -79,32 +79,65 @@ module Eikogram
 
         def parse_precision_parameter
           value, offset = @cursor.int("precision")
-          bits = Numbers.precision_bits(value)
+          bits = precision_width(value)
           if bits.nil?
             raise ClearTextError.build(:unsupported_precision, offset,
                                        value: value)
           end
-          Numbers.push_signed(@out, value, @state.integer_bits, offset,
+          Numbers.push_signed(@out, bits, @state.integer_bits, offset,
                               "precision")
           [@spec.apply, bits]
         end
 
+        def precision_width(value)
+          case @spec.apply
+          when :colour_precision, :colour_index_precision
+            # A supported explicit width is the serializer's legacy syntax.
+            Numbers.precision_bits(value) || Numbers.colour_range_bits(value)
+          else
+            return Numbers.precision_bits(value) if @cursor.empty?
+
+            maximum, = @cursor.int("maximum")
+            Numbers.signed_range_bits(value, maximum)
+          end
+        end
+
         def parse_real_precision_parameter
-          form = parse_real_form_token
-          first, first_offset = @cursor.int("real precision width")
-          second, = @cursor.int("real precision width")
-          precision = real_precision(form, first, second, first_offset)
-          push_real_precision(precision, first_offset)
+          offset = @cursor.offset
+          precision = if @cursor.peek&.kind == :number
+                        numeric_real_precision
+                      else
+                        named_real_precision
+                      end
+          push_real_precision(precision, offset)
           real_precision_effect(precision)
         end
 
-        def parse_real_form_token
+        def named_real_precision
           token = @cursor.next_token("real precision form")
-          case token.kind
-          when :word then real_form_word(token)
-          when :number then real_form_number(token)
-          else @cursor.wrong(token.offset, "expected FIXED or FLOATING")
+          unless token.kind == :word
+            @cursor.wrong(token.offset, "expected FIXED or FLOATING")
           end
+          form = real_form_word(token)
+          first, offset = @cursor.int("real precision width")
+          second, = @cursor.int("real precision width")
+          Numbers.real_form_from_parts(form, first, second) ||
+            invalid_real_precision(offset)
+        end
+
+        def numeric_real_precision
+          # Preserve explicit numeric form/width triples when they describe
+          # a supported binary layout. Other numbers specify a decimal range.
+          minimum, offset = @cursor.real("minimum real", preserve_integer: true)
+          maximum, = @cursor.real("maximum real", preserve_integer: true)
+          digits, = @cursor.int("decimal digits")
+          if minimum.is_a?(Integer) && maximum.is_a?(Integer)
+            explicit = Numbers.real_form_from_parts(minimum, maximum, digits)
+            return explicit if explicit
+          end
+
+          Numbers.real_range_precision(minimum, maximum, digits) ||
+            invalid_real_precision(offset)
         end
 
         def real_form_word(token)
@@ -119,23 +152,10 @@ module Eikogram
           end
         end
 
-        def real_form_number(token)
-          value = Numbers.parse_integer_literal(token.value)
-          return value if [0, 1].include?(value)
-
-          raise ClearTextError.build(
-            :value_out_of_range, token.offset,
-            detail: "real precision form must be 0 or 1"
-          )
-        end
-
-        def real_precision(form, first, second, offset)
-          precision = Numbers.real_form_from_parts(form, first, second)
-          return precision if precision
-
+        def invalid_real_precision(offset)
           raise ClearTextError.build(
             :value_out_of_range, offset,
-            detail: "invalid real precision form"
+            detail: "invalid real precision"
           )
         end
 
@@ -691,17 +711,23 @@ module Eikogram
           when 2 then parse_raw_picture_descriptor
           when 4 then parse_raw_primitive
           when 5 then parse_raw_attribute
-          when 6 then parse_raw_escape
+          when 6 then parse_data_record("escape")
+          when 7 then parse_external
           else parse_raw_fallback
           end
           nil
         end
 
-        def parse_raw_escape
-          identifier, offset = @cursor.int("escape identifier")
-          Numbers.push_signed(@out, identifier, @state.integer_bits, offset,
-                              "escape identifier")
-          record, = @cursor.string("escape data record")
+        def parse_external
+          return parse_data_record("application") if @raw.identifier == 2
+
+          push_raw_enum(Names::MESSAGE_ACTIONS, "message action")
+          parse_string_parameter
+        end
+
+        def parse_data_record(kind)
+          push_integer("#{kind} identifier")
+          record, = @cursor.string("#{kind} data record")
           Numbers.push_string(@out, record)
         end
 
@@ -823,6 +849,11 @@ module Eikogram
         end
 
         def parse_interior_style
+          case @raw.mnemonic
+          when "HATCHSTYLEDEF" then return parse_hatch_definition
+          when "GEOPATDEF" then return parse_geometric_pattern
+          end
+
           token = @cursor.peek
           if token&.kind == :string && legacy_extended_style?(token.value)
             return parse_raw_string
@@ -832,6 +863,33 @@ module Eikogram
             parse_integer_pair("interior style")
             break if @cursor.remaining < 2
           end
+        end
+
+        def parse_geometric_pattern
+          push_index_parameter("geometric pattern index")
+          segment, offset = @cursor.int("segment identifier")
+          Numbers.push_signed(@out, segment, @state.name_bits, offset,
+                              "segment identifier")
+          parse_extent_parameter
+        end
+
+        def parse_hatch_definition
+          push_index_parameter("hatch index")
+          push_raw_enum(Names::HATCH_STYLES, "hatch style")
+          5.times { parse_vdc_parameter }
+          count = push_integer("hatch line count", positive: true)
+          count.times { push_integer("gap width", positive: true) }
+          count.times { push_integer("line type") }
+        end
+
+        def push_integer(what, positive: false)
+          value, offset = @cursor.int(what)
+          if positive && !value.positive?
+            raise ClearTextError.build(:value_out_of_range, offset,
+                                       detail: "#{what} must be positive")
+          end
+          Numbers.push_signed(@out, value, @state.integer_bits, offset, what)
+          value
         end
 
         # Older writers quoted extended binary styles. Accept only records

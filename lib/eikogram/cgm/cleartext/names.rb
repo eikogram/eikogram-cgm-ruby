@@ -505,6 +505,9 @@ module Eikogram
         CLOSE_TYPES = { "PIE" => 0, "CHORD" => 1 }.freeze
         CLOSE_TYPE_NAMES = { 0 => "PIE", 1 => "CHORD" }.freeze
 
+        MESSAGE_ACTIONS = { "NOACTION" => 0, "ACTION" => 1 }.freeze
+        HATCH_STYLES = { "PARALLEL" => 0, "CROSSHATCH" => 1 }.freeze
+
         # Designator zero has no mnemonic in this vocabulary.
         CHARSET_DESIGNATOR_NAMES = {
           0 => "0", 1 => "STD94", 2 => "STD96", 3 => "STD94MULTIBYTE",
