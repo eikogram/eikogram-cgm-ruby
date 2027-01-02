@@ -5,7 +5,7 @@ require "digest"
 require "json"
 
 RSpec.describe "WebCGM 2.1 corpus" do # rubocop:disable RSpec/DescribeClass
-  let(:directory) { File.expand_path("../../fixtures/webcgm", __dir__) }
+  let(:directory) { File.expand_path("../../../fixtures/webcgm", __dir__) }
   let(:manifest) { JSON.load_file(File.join(directory, "manifest.json")) }
   let(:entries) { manifest.fetch("files") }
 
