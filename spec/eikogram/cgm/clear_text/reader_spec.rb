@@ -46,6 +46,14 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     Eikogram::Cgm.parse(builder.octets)
   end
 
+  let(:defaults_with_precision_change) do
+    defaults = CgmBuilder.new
+    defaults.element(5, 2, "\x02")
+    defaults.vdc_integer_precision(8)
+    defaults.element(5, 15, "\x07")
+    defaults.octets
+  end
+
   it "matches the binary elements from the delimiters through class 6" do
     document = Eikogram::Cgm.parse_cleartext(source)
     expect(document).to be_valid
@@ -127,6 +135,101 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(parsed.to_binary).to eq(original.to_binary)
     mixed = Eikogram::Cgm.parse_cleartext("CHARSETLIST 1 'A' 0 'B';")
     expect(mixed.elements.first.octets).to eq("\x00\x01\x01A\x00\x00\x01B".b)
+  end
+
+  [
+    ["DEVVPMAP", 2, 10, [1, 2, 3].pack("s>*")],
+    ["CHARSETLIST", 1, 14, [42, 1, "B"].pack("s>Ca")],
+    ["TEXTREP", 2, 13, [1, 1, 9, 0, 1, 2].pack("s>s>s>l>l>C")],
+    ["FILLREP", 2, 14, [1, 9, 2, 1, 1].pack("s>s>Cs>s>")],
+    ["FILLREP", 2, 14, [1, -1, 2, 1, 1].pack("s>s>Cs>s>")],
+    ["DISJTLINE", 4, 2, [1, 2, 3, 4, 5, 6].pack("s>*")],
+    ["SEGPRIEXT", 1, 18, [-1, 5].pack("s>*")],
+    ["CLIP", 3, 6, [2].pack("s>")],
+    ["EDGEVIS", 5, 30, [2].pack("s>")],
+    ["TRANSPARENCY", 3, 4, [2].pack("s>")],
+    ["MFELEMLIST", 1, 11, [1, 16, 1].pack("s>*")],
+    ["MFELEMLIST", 1, 11, [1, -2, 0].pack("s>*")],
+    ["MFELEMLIST", 1, 11, [1, 5, 300].pack("s>*")],
+    ["MFELEMLIST", 1, 11, [2, 4, 20, 5, 300].pack("s>*")],
+    ["BEGMFDEFAULTS", 1, 12, "".b],
+    ["BEGMFDEFAULTS", 1, 12, "\x50\x42\x00".b],
+  ].each do |name, klass, id, bytes|
+    it "refuses unreadable #{name} parameters #{bytes.unpack1('H*')}" do
+      original = binary_document(klass, id, bytes)
+      expect { original.to_cleartext }
+        .to raise_error(Eikogram::Cgm::ClearTextError) { |error|
+          expect(error).to have_attributes(code: :malformed_binary_parameters,
+                                           offset: 0)
+        }
+    end
+  end
+
+  it "round-trips valid mappings, representations, indicators and segments" do
+    text = <<~CGM
+      CHARSETLIST 5 'B'; SEGPRIEXT 0 255;
+      DEVVPMAP 1 2 2; TEXTREP 1 1 2 0 1 2; FILLREP 1 1 2 1 1;
+      CLIP 1; EDGEVIS 1; TRANSPARENCY 0; DISJTLINE (1,2) (3,4); ENDMF;
+    CGM
+    binary = Eikogram::Cgm.parse_cleartext(text).to_binary
+    serialized = Eikogram::Cgm.parse(binary).to_cleartext
+    expect(Eikogram::Cgm.parse_cleartext(serialized).to_binary).to eq(binary)
+  end
+
+  [["lib1"], %w[lib1 lib2], ["x" * 255, "a'b"]].each do |names|
+    it "length-prefixes symbol library names of sizes #{names.map(&:size)}" do
+      builder = CgmBuilder.new
+      bytes = names.map { |name| builder.encode_string(name) }.join
+      original = binary_document(1, 23, bytes)
+      strings = names.map { |name| "'#{name.gsub("'", "''")}'" }.join(" ")
+      text = "SYMBOLLIBLIST #{strings};\nENDMF;\n"
+      parsed = Eikogram::Cgm.parse_cleartext(text)
+      expect(parsed.elements.first.parameters)
+        .to eq(original.elements.first.parameters)
+      expect(parsed.to_binary).to eq(original.to_binary)
+      expect(original.to_cleartext).to eq(text)
+    end
+  end
+
+  it "stores framed defaults in one metafile descriptor" do
+    text = "BEGMFDEFAULTS; LINETYPE 2; ENDMFDEFAULTS; ENDMF;"
+    original = binary_document(1, 12, "\x50\x42\x00\x02".b)
+    parsed = Eikogram::Cgm.parse_cleartext(text)
+    expect(parsed.elements.map(&:parameters))
+      .to eq(original.elements.map(&:parameters))
+    expect(parsed.to_binary).to eq(original.to_binary)
+    expect(Eikogram::Cgm.parse_cleartext(original.to_cleartext).to_binary)
+      .to eq(original.to_binary)
+  end
+
+  it "applies nested width switches locally and preserves element padding" do
+    text = <<~CGM
+      INDEXPREC 8;
+      begmfdefaults/ LINETYPE 2; VDCINTEGERPREC 8; CHARHEIGHT 7; endmfdefaults/
+      CHARHEIGHT 256; ENDMF;
+    CGM
+    builder = CgmBuilder.new
+    builder.index_precision(8)
+    builder.element(1, 12, defaults_with_precision_change)
+    builder.element(5, 15, "\x01\x00")
+    builder.end_metafile
+    expect(Eikogram::Cgm.parse_cleartext(text).to_binary).to eq(builder.octets)
+  end
+
+  [
+    "ENDMFDEFAULTS;",
+    "BEGMFDEFAULTS 'junk';",
+    "BEGMFDEFAULTS '\x40\x20';",
+    "BEGMFDEFAULTS; LINETYPE 2;",
+    "BEGMFDEFAULTS; ENDMFDEFAULTS;",
+    "BEGMFDEFAULTS; LINETYPE 2; ENDMFDEFAULTS 1;",
+    "BEGMFDEFAULTS; BEGMFDEFAULTS; LINETYPE 2; ENDMFDEFAULTS; ENDMFDEFAULTS;",
+    "BEGMFDEFAULTS; LINE 1 2 3 4; ENDMFDEFAULTS;",
+  ].each do |text|
+    it "rejects malformed defaults in #{text}" do
+      expect { Eikogram::Cgm.parse_cleartext(text) }
+        .to raise_error(Eikogram::Cgm::ClearTextError)
+    end
   end
 
   [[0], [2, 4, 1, 4, 20], [2, 4, 1, 0, 21]].each do |values|

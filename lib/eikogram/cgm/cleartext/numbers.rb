@@ -371,6 +371,12 @@ what)
           value if value&.finite?
         end
 
+        # Printable text and format effectors alone must always go through
+        # the clear-text grammar, even when the length fits a binary record.
+        def binary_payload?(bytes)
+          bytes.match?(/[\x00-\x07\x0e-\x1f\x7f]/n)
+        end
+
         # A binary cursor over one parameter list, with the error offsets of
         # the clear-text serializer.
         class BinCursor
@@ -446,6 +452,12 @@ what)
 
             count = read_signed(state.integer_bits, "element count")
             count if count * 2 * (state.index_bits / 8) == remaining_len
+          end
+
+          def read_element_list_entry(state)
+            klass = read_signed(state.index_bits, "element class")
+            id = read_signed(state.index_bits, "element identifier")
+            [klass, id] if klass.between?(-1, 15) && id.between?(0, 127)
           end
 
           def read_real(precision, what)

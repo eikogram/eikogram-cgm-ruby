@@ -38,7 +38,7 @@ module Eikogram
         # and its parameter tokens.
         RawElement = Data.define(
           :element_class, :identifier, :incremental, :name, :name_offset,
-          :end_offset, :tokens
+          :end_offset, :tokens, :mnemonic
         )
 
         def initialize(bytes)
@@ -66,10 +66,6 @@ module Eikogram
             name = name_lexeme.value
             name_offset = name_lexeme.offset
             index += 1
-            if name == "ENDMFDEFAULTS"
-              index = skip_end_mf_defaults(lexemes, index, name_offset, name)
-              next
-            end
             resolved = Names.lookup(name)
             spec = resolved &&
               Catalogue.resolve(resolved.element_class,
@@ -80,7 +76,7 @@ module Eikogram
             end
             tokens, terminator_end, index =
               collect_tokens(lexemes, index, spec, name, name_offset)
-            elements << raw_element(resolved, spec, name_offset, terminator_end,
+            elements << raw_element(resolved, spec, name_lexeme, terminator_end,
                                     tokens)
           end
           elements
@@ -375,25 +371,6 @@ module Eikogram
           )
         end
 
-        def skip_end_mf_defaults(lexemes, index, name_offset, name)
-          depth = 0
-          loop do
-            if index >= lexemes.size
-              raise ClearTextError.build(
-                :missing_element_terminator, name_offset, element: name
-              )
-            end
-            lexeme = lexemes[index]
-            depth += 1 if lexeme.kind == :lparen
-            depth -= 1 if lexeme.kind == :rparen
-            if lexeme.kind == :terminator && depth.zero?
-              return index + 1
-            end
-
-            index += 1
-          end
-        end
-
         def collect_tokens(lexemes, index, spec, name, name_offset)
           tokens = []
           depth = 0
@@ -468,13 +445,14 @@ module Eikogram
           end
         end
 
-        def raw_element(resolved, spec, name_offset, end_offset, tokens)
+        def raw_element(resolved, spec, name_lexeme, end_offset, tokens)
           RawElement.new(
             element_class: resolved.element_class,
             identifier: resolved.identifier,
             incremental: resolved.incremental,
             name: spec.name,
-            name_offset: name_offset,
+            mnemonic: name_lexeme.value,
+            name_offset: name_lexeme.offset,
             end_offset: end_offset,
             tokens: tokens,
           )

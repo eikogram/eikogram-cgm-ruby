@@ -16,13 +16,52 @@ module Eikogram
           lexer = Lexer.new(@bytes)
           raw_elements = lexer.group(lexer.lex)
           state = State.defaults
-          elements = raw_elements.map do |raw|
-            parse_raw_element(raw, state)
+          elements = []
+          while (raw = raw_elements.shift)
+            if raw.mnemonic == "ENDMFDEFAULTS"
+              defaults_error(raw, "unmatched ENDMFDEFAULTS")
+            elsif defaults_block?(raw)
+              elements << parse_defaults(raw, raw_elements, state.dup)
+            else
+              elements << parse_raw_element(raw, state)
+            end
           end
           Document.new(elements: elements, errors: [], encoding: :clear_text)
         end
 
         private
+
+        # A quoted record is the serializer's legacy binary representation.
+        def defaults_block?(raw)
+          raw.element_class == 1 && raw.identifier == 12 && raw.tokens.empty?
+        end
+
+        # The binary descriptor holds complete element frames. Precision
+        # changes inside the block apply only to later defaults in that block.
+        def parse_defaults(opening, remaining, state)
+          params = +"".b
+          while (raw = remaining.shift)
+            if raw.mnemonic == "ENDMFDEFAULTS"
+              unless raw.tokens.empty?
+                defaults_error(raw, "unexpected parameters")
+              end
+              defaults_error(raw, "empty defaults block") if params.empty?
+              spec = Catalogue.resolve(1, 12)
+              return build_element(opening, spec, params,
+                                   Binary::Decoder.decode(spec, params, state))
+            end
+            unless Binary::Parser::DEFAULT_CLASSES.include?(raw.element_class)
+              defaults_error(raw, "#{raw.name} is not allowed in defaults")
+            end
+            params << parse_raw_element(raw, state).wire
+          end
+          defaults_error(opening, "missing ENDMFDEFAULTS")
+        end
+
+        def defaults_error(raw, detail)
+          raise ClearTextError.build(:wrong_parameters, raw.name_offset,
+                                     element: raw.mnemonic, detail: detail)
+        end
 
         def parse_raw_element(raw, state)
           spec = Catalogue.resolve(raw.element_class, raw.identifier)

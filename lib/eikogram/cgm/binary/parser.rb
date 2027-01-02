@@ -22,6 +22,9 @@ module Eikogram
 
         END_METAFILE = [0, 2].freeze
 
+        # Picture descriptors, controls and attributes can supply defaults.
+        DEFAULT_CLASSES = [2, 3, 5].freeze
+
         # The internal signal that the element stream cannot continue. It never
         # escapes {#parse}.
         class FramingError < StandardError
@@ -73,6 +76,21 @@ module Eikogram
           walk(sequence)
           sequence.add_error(missing_end) unless sequence.ended?
           Document.new(elements: sequence.elements, errors: sequence.errors)
+        end
+
+        # A quoted defaults record contains frames without an END METAFILE.
+        # Check their boundaries without assuming the enclosing precisions.
+        def defaults_record?
+          offset = 0
+          while offset < @size
+            frame = frame_element(offset)
+            return false unless DEFAULT_CLASSES.include?(frame.element_class)
+
+            offset += frame.total
+          end
+          offset.positive?
+        rescue FramingError
+          false
         end
 
         private

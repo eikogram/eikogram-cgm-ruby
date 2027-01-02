@@ -18,6 +18,16 @@ module Eikogram
                           VERSION2GKSM VERSION3 VERSION4].freeze
 
         class << self
+          # Unknown numeric codes survive binary decoding with a decode
+          # error. State switches and boolean indicators need known values.
+          # The catalogue also uses on_off for the three clipping modes.
+          def preserve_numeric_enum?(spec, klass, id)
+            return false if spec.apply
+            return true unless spec.vocabulary == :on_off
+
+            klass == 3 && (7..9).cover?(id)
+          end
+
           # Older documents can carry a single length-prefixed set name
           # verbatim in the quoted parameter instead of counted index pairs.
           def legacy_element_set?(bytes)

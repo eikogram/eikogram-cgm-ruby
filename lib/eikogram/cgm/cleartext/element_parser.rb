@@ -57,7 +57,7 @@ module Eikogram
           when :ellipse then parse_ellipse_parameter
           when :text then parse_text_parameter
           when :restricted_text then parse_restricted_text_parameter
-          when :font_list then parse_font_list_parameter
+          when :font_list then parse_string_list("font name")
           when :raw then parse_raw_parameter
           end
         end
@@ -163,22 +163,14 @@ module Eikogram
         end
 
         def parse_enum_parameter
+          preserve = Names.preserve_numeric_enum?(@spec, @raw.element_class,
+                                                  @raw.identifier)
           value, offset = @cursor.enum_value(
-            @spec.vocabulary, preserve_numeric: preserve_numeric_enum?
+            @spec.vocabulary, preserve_numeric: preserve
           )
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "enumerated value")
           enum_effect(value)
-        end
-
-        # The binary decoder retains unknown numeric codes with a decode
-        # error. State switches and boolean indicators require a known value.
-        # The catalogue also uses on_off for the three clipping modes.
-        def preserve_numeric_enum?
-          return false if @spec.apply
-          return true unless @spec.vocabulary == :on_off
-
-          @raw.element_class == 3 && (7..9).cover?(@raw.identifier)
         end
 
         def enum_effect(value)
@@ -314,9 +306,9 @@ module Eikogram
                               "final flag")
         end
 
-        def parse_font_list_parameter
+        def parse_string_list(what)
           until @cursor.empty?
-            bytes, = @cursor.string("font name")
+            bytes, = @cursor.string(what)
             Numbers.push_string(@out, bytes)
           end
           nil
@@ -733,10 +725,20 @@ module Eikogram
           case @raw.identifier
           when 10 then 2.times { parse_direct_colour }
           when 11 then parse_element_list
+          when 12 then parse_defaults_record
           when 14 then parse_raw_charset_list
           when 18 then parse_integer_pair("segment priority", nonnegative: true)
+          when 23 then parse_string_list("symbol library name")
           else parse_raw_string unless @cursor.empty?
           end
+        end
+
+        def parse_defaults_record
+          bytes, offset = @cursor.string("metafile defaults")
+          unless Binary::Parser.new(bytes).defaults_record?
+            @cursor.wrong(offset, "invalid metafile defaults record")
+          end
+          @out << bytes
         end
 
         def parse_element_list
@@ -765,23 +767,13 @@ module Eikogram
 
         def raw_element_list?(text, offset)
           return true if Names.legacy_element_set?(text)
-          return false unless binary_payload?(text)
+          return false unless Numbers.binary_payload?(text)
 
           binary = Numbers::BinCursor.new(text, offset)
           count = binary.read_element_list_count(@state)
           return false unless count
 
-          count.times.all? do
-            klass = binary.read_signed(@state.index_bits, "element class")
-            id = binary.read_signed(@state.index_bits, "element identifier")
-            klass.between?(-1, 15) && id.between?(0, 127)
-          end
-        end
-
-        # The writer quotes opaque binary records. Printable text and format
-        # effectors alone must always go through the clear-text grammar.
-        def binary_payload?(bytes)
-          bytes.match?(/[\x00-\x07\x0e-\x1f\x7f]/n)
+          count.times.all? { binary.read_element_list_entry(@state) }
         end
 
         def parse_integer_pair(what, nonnegative: false)
@@ -847,7 +839,7 @@ module Eikogram
         def legacy_extended_style?(bytes)
           pair_size = 2 * (@state.integer_bits / 8)
           bytes.bytesize > pair_size && (bytes.bytesize % pair_size).zero? &&
-            binary_payload?(bytes)
+            Numbers.binary_payload?(bytes)
         end
 
         def parse_raw_device_viewport
