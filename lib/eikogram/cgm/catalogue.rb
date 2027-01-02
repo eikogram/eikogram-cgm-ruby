@@ -19,6 +19,7 @@ module Eikogram
         5 => "Attribute",
         6 => "Escape",
         7 => "External",
+        9 => "Application structure descriptor",
       }.freeze
 
       # The enumerated vocabularies that the decoder maps integer values

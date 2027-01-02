@@ -30,6 +30,8 @@ module Eikogram
       ColourRange = Data.define(:bits, :unsigned_maximum)
       RealPrecision = Data.define(:precision)
       CharacterString = Data.define(:value)
+      ApplicationStructure = Data.define(:id, :type, :inheritance)
+      ApplicationStructureAttribute = Data.define(:type, :record)
       CodingAnnouncer = Data.define(:announcer)
       FontList = Data.define(:fonts)
       Point = Data.define(:x, :y)

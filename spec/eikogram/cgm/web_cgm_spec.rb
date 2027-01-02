@@ -63,6 +63,21 @@ RSpec.describe Eikogram::Cgm::WebCGM do
   end
 
   describe "metafile description keywords" do
+    it "matches whole profile keywords, including quoted mixed-case values" do
+      description = '"ProfileId:WebCGM" "ProfileEd:2.1" "ColourClass:Colour"'
+      builder = WebCGMFixtures.prefix(description: description)
+      expect(report_for(WebCGMFixtures.finish(builder))).to be_valid
+    end
+
+    it "rejects partial matches for profile, edition and colour class" do
+      description = "ProfileId:WebCGMExtra ProfileEd:2.10 ColourClass:colourful"
+      builder = WebCGMFixtures.prefix(description: description)
+      report = report_for(WebCGMFixtures.finish(builder))
+      expect(report.diagnostics.map(&:code)).to contain_exactly(
+        :missing_profile_id, :missing_profile_edition, :missing_colour_class
+      )
+    end
+
     it "requires ProfileId, ProfileEd and ColourClass" do
       report = report_for(WebCGMFixtures.bad_keywords)
       required = %i[missing_profile_id missing_profile_edition
@@ -72,6 +87,18 @@ RSpec.describe Eikogram::Cgm::WebCGM do
   end
 
   describe "version restrictions" do
+    it "rejects malformed version and description parameters" do
+      builder = CgmBuilder.new
+      builder.begin_metafile("test")
+      builder.element(1, 1, "")
+      builder.element(1, 2, "\x7f")
+      builder.end_metafile
+      report = report_for(builder.octets)
+      expect(report.diagnostics.map(&:code)).to include(
+        :unsupported_metafile_version, :missing_profile_id
+      )
+    end
+
     def descriptor_report(id, version)
       builder = WebCGMFixtures.build_prefix(CgmBuilder.new,
                                             version: version) do |mf|
@@ -149,6 +176,13 @@ RSpec.describe Eikogram::Cgm::WebCGM do
   end
 
   describe "picture structure" do
+    it "still reports a duplicate body in the same picture" do
+      builder = WebCGMFixtures.prefix
+      builder.begin_picture_body
+      report = report_for(WebCGMFixtures.finish(builder))
+      expect(report.diagnostics.map(&:code)).to eq([:duplicate_element])
+    end
+
     it "permits exactly one picture per metafile" do
       expect(has_code?(WebCGMFixtures.two_pictures,
                        :multiple_pictures)).to be(true)
@@ -182,9 +216,39 @@ RSpec.describe Eikogram::Cgm::WebCGM do
   end
 
   describe "precision values" do
+    it "restricts both colour and colour index precision to 8 or 16 bits" do
+      builder = WebCGMFixtures.prefix
+      builder.colour_precision(24)
+      builder.element(1, 8, builder.encode_integer(32))
+      report = report_for(WebCGMFixtures.finish(builder))
+      expect(report.diagnostics.map(&:code)).to eq([:invalid_precision] * 2)
+    end
+
     it "restricts INTEGER PRECISION to 16 or 32" do
       expect(has_code?(WebCGMFixtures.bad_integer_precision,
                        :invalid_precision)).to be(true)
+    end
+  end
+
+  describe "colour models" do
+    [1, 6, 7, 8].each do |model|
+      it "accepts colour model #{model}" do
+        builder = WebCGMFixtures.build_prefix(CgmBuilder.new,
+                                              version: 3) do |mf|
+          mf.element(1, 19, mf.encode_index(model))
+        end
+        expect(report_for(WebCGMFixtures.finish(builder))).to be_valid
+      end
+    end
+
+    it "reports an unsupported model at the colour model descriptor" do
+      builder = WebCGMFixtures.prefix(version: 3)
+      offset = builder.octets.bytesize
+      builder.element(1, 19, builder.encode_index(2))
+      report = Eikogram::Cgm.validate(WebCGMFixtures.finish(builder))
+      expect(report.diagnostics.first.requirement_id)
+        .to eq("webcgm.invalid_colour_model")
+      expect(report.diagnostics.first.location.byte_offset).to eq(offset)
     end
   end
 
@@ -196,6 +260,29 @@ RSpec.describe Eikogram::Cgm::WebCGM do
   end
 
   describe "graphical text" do
+    it "checks font indices against the one-based font list" do
+      builder = WebCGMFixtures.prefix
+      builder.font_list("Helvetica")
+      offsets = {}
+      [0, 1, 2].each do |index|
+        offsets[index] = builder.octets.bytesize
+        builder.element(5, 10, builder.encode_index(index))
+      end
+      report = Eikogram::Cgm.validate(WebCGMFixtures.finish(builder))
+      expect(report.diagnostics.map(&:requirement_id))
+        .to eq(["webcgm.invalid_font_index"] * 2)
+      expect(report.diagnostics.map { |d| d.location.byte_offset })
+        .to eq([offsets[0], offsets[2]])
+    end
+
+    it "does not accept an empty font list for graphical text" do
+      builder = WebCGMFixtures.prefix
+      builder.font_list
+      builder.element(4, 6, WebCGMFixtures.append_text_payload(builder))
+      expect(has_code?(WebCGMFixtures.finish(builder), :missing_font_list))
+        .to be(true)
+    end
+
     it "requires FONT LIST and CHARACTER SET LIST when text is present" do
       report = report_for(WebCGMFixtures.text_without_lists)
       expect(report.has_code?(:missing_font_list)).to be(true)
