@@ -226,7 +226,7 @@ module Eikogram
 
         def push_fixed_real(out, value, precision, offset, what)
           denom = 1 << precision.fraction_bits
-          scaled = value * denom.to_f
+          scaled = value * denom
           if !scaled.finite? || scaled.abs > (1 << 120).to_f
             raise ClearTextError.build(
               :value_out_of_range, offset,
@@ -299,7 +299,7 @@ module Eikogram
         end
 
         def generic_float_bits(value, exponent_bits, mantissa_bits, offset,
-what)
+                               what)
           abs = value.abs
           unless abs.finite? && !abs.zero?
             raise ClearTextError.build(
@@ -307,10 +307,12 @@ what)
               detail: "#{what} value #{value} cannot be encoded"
             )
           end
-          exponent = Math.log2(abs).floor.to_i
-          scale = 2.0**mantissa_bits
-          mantissa = (((abs / (2.0**exponent)) - 1.0) * scale).round
+          # frexp extracts the exponent without rounding a logarithm up
+          # across a power of two. Normalize its [0.5, 1) fraction to [1, 2).
+          fraction, exponent = Math.frexp(abs)
+          exponent -= 1
           limit = 1 << mantissa_bits
+          mantissa = (((fraction * 2) - 1) * limit).round
           if mantissa >= limit
             mantissa = 0
             exponent += 1
@@ -326,8 +328,7 @@ what)
           end
           sign = value.negative? ? 1 : 0
           total = 1 + exponent_bits + mantissa_bits
-          (sign << (total - 1)) | (exp_field << mantissa_bits) |
-            (mantissa & (limit - 1))
+          (sign << (total - 1)) | (exp_field << mantissa_bits) | mantissa
         end
 
         # Parse a clear-text integer literal: decimal or based (`base#digits`).
@@ -393,13 +394,20 @@ what)
           nil
         end
 
-        def parse_real_literal(text)
+        def parse_real_literal(text, fixed: false)
           return nil if text.nil? || text.include?("#")
 
           # Ruby before 3.4 requires a fractional digit in 2. and 2.E-1.
           normalized = text.sub(/(?<=\d)\.(?=[Ee]|\z)/, ".0")
           value = Float(normalized, exception: false)
-          value if value&.finite?
+          return unless value&.finite?
+
+          # Check the exponent before constructing a potentially enormous
+          # denominator. Float underflow is below every fixed-point step.
+          return value unless fixed
+          return 0 if value.zero?
+
+          Rational(normalized, exception: false)
         end
 
         # Printable text and format effectors alone must always go through
@@ -502,8 +510,7 @@ what)
           def read_fixed_real(precision, what)
             whole_part = read_signed(precision.whole_bits, what)
             fraction_part = read_unsigned(precision.fraction_bits, what)
-            denom = 2.0**precision.fraction_bits
-            whole_part.to_f + (fraction_part.to_f / denom)
+            whole_part + Rational(fraction_part, 1 << precision.fraction_bits)
           end
 
           def read_floating_real(precision, what)

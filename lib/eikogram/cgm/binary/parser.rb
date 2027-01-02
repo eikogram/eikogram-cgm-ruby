@@ -64,7 +64,10 @@ module Eikogram
 
         # One framed element: its position, its class and identifier, the
         # parameter octets of all of its partitions, and the full wire length.
-        Frame = Data.define(:offset, :element_class, :identifier, :data, :total)
+        Frame = Data.define(:offset, :element_class, :identifier, :data,
+                            :total) do
+          alias octets data
+        end
 
         def initialize(octets)
           @octets = octets.b
@@ -80,12 +83,15 @@ module Eikogram
 
         # A quoted defaults record contains frames without an END METAFILE.
         # Check their boundaries without assuming the enclosing precisions.
+        # The clear-text writer can collect the frames for rendering with
+        # the precision state inherited from the enclosing metafile.
         def defaults_record?
           offset = 0
           while offset < @size
             frame = frame_element(offset)
             return false unless DEFAULT_CLASSES.include?(frame.element_class)
 
+            yield frame if block_given?
             offset += frame.total
           end
           offset.positive?

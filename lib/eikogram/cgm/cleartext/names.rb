@@ -44,9 +44,13 @@ module Eikogram
           end
 
           def element_list_name(klass, id)
-            return canonical_name(klass, id) unless klass == -1
+            return ELEMENT_SETS[id] if klass == -1 && !id.negative?
 
-            ELEMENT_SETS[id] unless id.negative?
+            # Older readers resolve BEGAPS and ENDAPS as symbol instances.
+            # In an element list there are no parameters to disambiguate
+            # them, so retain the counted pairs for the entire list.
+            name = canonical_name(klass, id)
+            name unless %w[BEGAPS ENDAPS].include?(name)
           end
 
           # Resolve a normalized clear-text element name (upper-cased, with
@@ -179,6 +183,7 @@ module Eikogram
             add_primitives(add)
             add_attributes(add)
             add_externals(add)
+            add.call(%w[APSATTR APPLICATIONSTRUCTUREATTRIBUTE], 9, 1)
             table
           end
 
@@ -199,8 +204,11 @@ module Eikogram
                      0, 14)
             add.call(%w[ENDCOMPOTEXTPATH ENDCOMPOUNDTEXTPATH ENDCOMPTEXTPATH],
                      0, 15)
-            add.call(%w[BEGSYMBOLINSTANCE BEGSYMBOL BEGAPS], 0, 16)
-            add.call(%w[ENDSYMBOLINSTANCE ENDSYMBOL ENDAPS], 0, 17)
+            add.call(%w[BEGSYMBOLINSTANCE BEGSYMBOL], 0, 16)
+            add.call(%w[ENDSYMBOLINSTANCE ENDSYMBOL], 0, 17)
+            add.call(%w[BEGAPS BEGINAPPLICATIONSTRUCTURE], 0, 21)
+            add.call(%w[BEGAPSBODY BEGINAPPLICATIONSTRUCTUREBODY], 0, 22)
+            add.call(%w[ENDAPS ENDAPPLICATIONSTRUCTURE], 0, 23)
           end
 
           def add_metafile_descriptors(add)
@@ -349,6 +357,7 @@ module Eikogram
               [0, 13] => "ENDCOMPOLINE", [0, 14] => "BEGCOMPOTEXTPATH",
               [0, 15] => "ENDCOMPOTEXTPATH", [0, 16] => "BEGSYMBOLINSTANCE",
               [0, 17] => "ENDSYMBOLINSTANCE",
+              [0, 21] => "BEGAPS", [0, 22] => "BEGAPSBODY", [0, 23] => "ENDAPS",
               [1, 1] => "MFVERSION", [1, 2] => "MFDESC", [1, 3] => "VDCTYPE",
               [1, 4] => "INTEGERPREC", [1, 5] => "REALPREC",
               [1, 6] => "INDEXPREC", [1, 7] => "COLRPREC",
@@ -399,7 +408,8 @@ module Eikogram
               [5, 25] => "PATINDEX", [5, 26] => "EDGEINDEX",
               [5, 27] => "EDGETYPE", [5, 28] => "EDGEWIDTH",
               [5, 29] => "EDGECOLR", [5, 30] => "EDGEVIS",
-              [6, 1] => "ESCAPE", [7, 1] => "MESSAGE", [7, 2] => "APPLDATA"
+              [6, 1] => "ESCAPE", [7, 1] => "MESSAGE", [7, 2] => "APPLDATA",
+              [9, 1] => "APSATTR"
             }.freeze
           end
         end
@@ -506,6 +516,7 @@ module Eikogram
         CLOSE_TYPE_NAMES = { 0 => "PIE", 1 => "CHORD" }.freeze
 
         MESSAGE_ACTIONS = { "NOACTION" => 0, "ACTION" => 1 }.freeze
+        APS_INHERITANCE = { "STLIST" => 0, "APS" => 1 }.freeze
         HATCH_STYLES = { "PARALLEL" => 0, "CROSSHATCH" => 1 }.freeze
 
         # Designator zero has no mnemonic in this vocabulary.

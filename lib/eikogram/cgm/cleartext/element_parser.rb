@@ -39,6 +39,8 @@ module Eikogram
           case @spec.kind
           when :empty then nil
           when :string then parse_string_parameter
+          when :application_structure, :application_structure_attribute
+            parse_aps_parameters
           when :version then parse_version_parameter
           when :precision then parse_precision_parameter
           when :real_precision then parse_real_precision_parameter
@@ -70,6 +72,19 @@ module Eikogram
         def parse_string_parameter
           bytes, = @cursor.string("string")
           Numbers.push_string(@out, bytes)
+          nil
+        end
+
+        # BEGAPS carries an id and type, APSATTR a type and opaque record.
+        # The inheritance enum has a fixed width even after INTEGERPREC.
+        def parse_aps_parameters
+          2.times { parse_string_parameter }
+          return if @spec.kind == :application_structure_attribute
+
+          value, offset = @cursor.enum_from_table(
+            Names::APS_INHERITANCE, "APS inheritance", preserve_numeric: true
+          )
+          Numbers.push_signed(@out, value, 16, offset, "APS inheritance")
           nil
         end
 
@@ -226,9 +241,7 @@ module Eikogram
           mode, offset = @cursor.enum_value(:scaling_modes,
                                             preserve_numeric: true)
           Numbers.push_signed(@out, mode, @state.integer_bits, offset, "mode")
-          factor, factor_offset = @cursor.real("scale factor")
-          Numbers.push_real(@out, factor, @state.real_precision,
-                            factor_offset, "scale factor")
+          push_real_parameter("scale factor")
           nil
         end
 
@@ -251,9 +264,7 @@ module Eikogram
         end
 
         def parse_real_parameter
-          value, offset = @cursor.real("real")
-          Numbers.push_real(@out, value, @state.real_precision, offset,
-                            "real")
+          push_real_parameter("real")
           nil
         end
 
@@ -268,9 +279,7 @@ module Eikogram
             value, offset = parse_vdc_scalar("size")
             push_vdc(value, offset)
           else
-            value, offset = @cursor.real("size")
-            Numbers.push_real(@out, value, @state.real_precision, offset,
-                              "size")
+            push_real_parameter("size")
           end
           nil
         end
@@ -346,7 +355,9 @@ module Eikogram
         # -- coordinates and colours -----------------------------------------
 
         def parse_vdc_scalar(what)
-          return @cursor.real(what) if @state.vdc_type == :real
+          if @state.vdc_type == :real
+            return @cursor.real(what, fixed: @state.vdc_real_precision.fixed?)
+          end
 
           value, offset = @cursor.int(what)
           parse_signed_bits(value, @state.vdc_integer_bits, offset, "VDC")
@@ -975,8 +986,9 @@ module Eikogram
         end
 
         def push_real_parameter(what)
-          value, offset = @cursor.real(what)
-          Numbers.push_real(@out, value, @state.real_precision, offset, what)
+          precision = @state.real_precision
+          value, offset = @cursor.real(what, fixed: precision.fixed?)
+          Numbers.push_real(@out, value, precision, offset, what)
         end
 
         def parse_raw_primitive

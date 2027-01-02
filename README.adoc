@@ -203,15 +203,35 @@ encoding into the same `Eikogram::Cgm::Document` model as the binary path. A
 malformed metafile raises `Eikogram::Cgm::ClearTextError`, which derives from
 `Eikogram::Cgm::Error`, carries the byte offset of the fault and a `code` naming the
 fault (such as `:unterminated_string`, `:omitted_parameter` or
-`:unsupported_precision`). `Eikogram::Cgm::Document#to_cleartext` and
-`Eikogram::Cgm::ClearText.serialize` write the canonical clear-text serialization of
-either a binary or a clear-text document, and serializing again after a
-reparse is stable.
+`:unsupported_precision`).
 
 The parser uses the same precision machinery as the binary encoding:
 precision switches change the widths used to build the canonical binary
 parameter list stored on each element, so a clear-text document feeds the
 same census, picture and validation pipeline as a binary document.
+
+=== Canonical clear text
+
+`document.to_cleartext` and `Eikogram::Cgm::ClearText.serialize(document)` write
+either kind of document in stream order. Parsing that output and writing it
+again produces identical bytes. The writer uses the following conventions.
+
+* Use uppercase mnemonics and enumeration names. Omit comments and resolve
+  incremental coordinates to absolute points.
+* Separate parameters with one ASCII space. Write points as `(x,y)` and
+  direct colour cells as `(r,g,b)`. End each element with a semicolon and
+  one LF, including the last element. An empty document produces no bytes.
+* Write integers in decimal and zero as `0`. Use the decoded real value's
+  round-trip decimal digits, omitting the fractional part for whole values.
+  Use scientific notation below an absolute value of 0.0001 or from 10^16^
+  upwards, with an uppercase `E`, no plus sign and no exponent padding.
+  If a compact decimal would change a fixed-point value, write its exact
+  decimal expansion.
+* Quote strings with apostrophes, doubling embedded apostrophes and tildes.
+  Preserve all other string bytes, including line breaks.
+* Write metafile defaults between `BEGMFDEFAULTS` and `ENDMFDEFAULTS` with
+  local precision changes. Keep the quoted record unless reading the block
+  with compact decimals reproduces every byte of the parameters and framing.
 
 == SVG conversion
 
