@@ -495,14 +495,13 @@ module Eikogram
         CLOSE_TYPES = { "PIE" => 0, "CHORD" => 1 }.freeze
         CLOSE_TYPE_NAMES = { 0 => "PIE", 1 => "CHORD" }.freeze
 
-        CHARSET_DESIGNATORS = {
-          "STD94" => 1, "ISO646" => 1, "STD96" => 2, "STD94MULTIBYTE" => 3,
-          "STD96MULTIBYTE" => 4, "COMPLETECODE" => 5
-        }.freeze
+        # Designator zero has no mnemonic in this vocabulary.
         CHARSET_DESIGNATOR_NAMES = {
-          1 => "STD94", 2 => "STD96", 3 => "STD94MULTIBYTE",
+          0 => "0", 1 => "STD94", 2 => "STD96", 3 => "STD94MULTIBYTE",
           4 => "STD96MULTIBYTE", 5 => "COMPLETECODE"
         }.freeze
+        CHARSET_DESIGNATORS = CHARSET_DESIGNATOR_NAMES.invert
+          .merge("ISO646" => 1).freeze
 
         VIEWPORT_MAPPINGS = { "NOTFORCED" => 0, "FORCED" => 1 }.freeze
         VIEWPORT_MAPPING_NAMES = { 0 => "NOTFORCED", 1 => "FORCED" }.freeze

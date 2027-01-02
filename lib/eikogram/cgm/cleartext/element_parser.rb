@@ -498,6 +498,8 @@ module Eikogram
         end
 
         def parse_point_list(incremental, disjoint: false)
+          return if @cursor.empty? && !incremental
+
           current, offset = parse_point("point")
           push_point(current, offset)
           count = 1
@@ -739,7 +741,7 @@ module Eikogram
 
         def parse_element_list
           text, offset = @cursor.string("element names")
-          return @out << text if Names.legacy_element_set?(text)
+          return @out << text if raw_element_list?(text, offset)
 
           groups = text.split(",", -1)
           if groups.empty? || groups.any? { |group| group.strip.empty? }
@@ -759,6 +761,17 @@ module Eikogram
                                   "element index")
             end
           end
+        end
+
+        def raw_element_list?(text, offset)
+          return true if Names.legacy_element_set?(text)
+
+          binary = Numbers::BinCursor.new(text, offset)
+          return false unless binary.read_element_list_count(@state)
+
+          # A mnemonic can start with a byte that also fits the count.
+          # Prefer the named form whenever all entries resolve.
+          text.split(/[\s,]+/n).any? { |name| !Names.element_list_entry(name) }
         end
 
         def parse_integer_pair(what, nonnegative: false)
@@ -801,10 +814,16 @@ module Eikogram
           when 13 then parse_raw_text_representation
           when 14 then parse_raw_fill_representation
           when 15 then parse_raw_edge_representation
-          when 16, 17 then parse_integer_pair("interior style")
+          when 16, 17 then parse_interior_style
           when 18 then parse_pattern_table
           else parse_raw_fallback
           end
+        end
+
+        def parse_interior_style
+          return parse_raw_string if @cursor.peek&.kind == :string
+
+          parse_integer_pair("interior style")
         end
 
         def parse_raw_device_viewport

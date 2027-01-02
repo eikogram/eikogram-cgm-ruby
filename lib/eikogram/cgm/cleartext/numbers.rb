@@ -437,6 +437,15 @@ what)
             raw.nobits?(sign_bit) ? raw : raw - (1 << bits)
           end
 
+          # A quoted binary element list must contain exactly the declared
+          # number of class/identifier pairs at the current precisions.
+          def read_element_list_count(state)
+            return if remaining_len < state.integer_bits / 8
+
+            count = read_signed(state.integer_bits, "element count")
+            count if count * 2 * (state.index_bits / 8) == remaining_len
+          end
+
           def read_real(precision, what)
             if precision.fixed?
               read_fixed_real(precision, what)

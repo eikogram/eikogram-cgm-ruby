@@ -3,6 +3,13 @@
 require "spec_helper"
 
 RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
+  def binary_document(klass, id, octets)
+    builder = CgmBuilder.new
+    builder.element(klass, id, octets)
+    builder.end_metafile
+    Eikogram::Cgm.parse(builder.octets)
+  end
+
   let(:source) do
     <<~CGM
       beg_mf "twins"/ MFVERSION +1;
@@ -92,6 +99,55 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(elements.map(&:octets)).to eq([endpoints, endpoints])
   end
 
+  { 1 => "LINE", 3 => "MARKER", 7 => "POLYGON" }.each do |id, mnemonic|
+    it "round-trips an empty #{mnemonic} point list" do
+      original = binary_document(4, id, "".b)
+      expect(original.to_cleartext).to eq("#{mnemonic};\nENDMF;\n")
+      parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+      expect(parsed.elements.first.parameters.points).to be_empty
+      expect(parsed.to_binary).to eq(original.to_binary)
+    end
+  end
+
+  it "accepts character set designator zero throughout the list" do
+    original = binary_document(1, 14, "\x00\x00\x01B".b)
+    expect(original.to_cleartext).to eq("CHARSETLIST 0 'B';\nENDMF;\n")
+    parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+    expect(parsed.to_binary).to eq(original.to_binary)
+    mixed = Eikogram::Cgm.parse_cleartext("CHARSETLIST 1 'A' 0 'B';")
+    expect(mixed.elements.first.octets).to eq("\x00\x01\x01A\x00\x00\x01B".b)
+  end
+
+  [[0], [2, 4, 1, 4, 20], [2, 4, 1, 0, 21]].each do |values|
+    it "preserves the raw metafile element list #{values.inspect}" do
+      octets = values.pack("s>*")
+      original = binary_document(1, 11, octets)
+      expect(original.to_cleartext).to eq("MFELEMLIST '#{octets}';\nENDMF;\n")
+      parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+      expect(parsed.to_binary).to eq(original.to_binary)
+    end
+  end
+
+  [16, 17].each do |id|
+    it "preserves extended picture descriptor #{id} without truncation" do
+      original = binary_document(2, id, "\x00\x01\x00\x00\x00\x01\x00\x02".b)
+      parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+      expect(parsed.to_binary).to eq(original.to_binary)
+      expect(parsed.to_cleartext).to eq(original.to_cleartext)
+    end
+  end
+
+  [[99, 0], [0, 77]].each do |horizontal, vertical|
+    it "refuses to emit unreadable TEXTALIGN #{horizontal} #{vertical}" do
+      octets = [horizontal, vertical, 0, 0].pack("s>s>l>l>")
+      original = binary_document(5, 18, octets)
+      expect { original.to_cleartext }
+        .to raise_error(Eikogram::Cgm::ClearTextError) { |error|
+          expect(error.code).to eq(:malformed_binary_parameters)
+        }
+    end
+  end
+
   [
     [3, 7, 2], [3, 8, 2], [3, 9, 2],
     [5, 22, 7], [5, 22, -1], [1, 15, -1]
@@ -151,6 +207,14 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     expect(parsed.to_binary).to eq(original.to_binary)
   end
 
+  it "prefers valid names when a list also fits a binary byte count" do
+    # L is 76. With eight-bit counts and indices, 153 bytes also fit 76 pairs.
+    names = "#{'LINE ' * 30}GDP"
+    text = "INTEGERPREC 8; INDEXPREC 8; MFELEMLIST '#{names}';"
+    list = Eikogram::Cgm.parse_cleartext(text).elements.last
+    expect(list.octets).to eq([31, *([4, 1] * 30), 4, 10].pack("c*"))
+  end
+
   it "rejects a binary element count that exceeds the available pairs" do
     builder = CgmBuilder.new
     builder.element(1, 11, [2, 4, 1].pack("s>*"))
@@ -187,7 +251,7 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     ["DEVVPMAP 1 -1 0;", :unknown_enum_value, 11],
     ["DEVVPMAP 1 0 3;", :unknown_enum_value, 13],
     ["CHARSETLIST 42 'B';", :unknown_enum_value, 12],
-    ["CHARSETLIST 1 'A' 0 'B';", :unknown_enum_value, 18],
+    ["CHARSETLIST 1 'A' -1 'B';", :unknown_enum_value, 18],
     ["INTSTYLE UNKNOWN;", :unknown_enum_value, 9],
     ["COLRMODE 2;", :unknown_enum_value, 9],
     ["ESCAPE;", :missing_parameter, 0],
@@ -198,7 +262,7 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     ["ESCAPE 32768 '';", :value_out_of_range, 7],
     ["ESCAPE 2#2 '';", :invalid_number, 7],
     ["ESCAPE ,1 'a';", :omitted_parameter, 7],
-    ["LINE;", :missing_parameter, 0],
+    ["LINE 1;", :missing_parameter, 0],
     ["LINE (1-2);", :invalid_number, 6],
     ["LINE (16#A+2);", :invalid_number, 6],
     ["LINE (,1,2);", :omitted_parameter, 6],

@@ -502,17 +502,18 @@ module Eikogram
               return format_raw_fallback
             end
 
-            count = @cursor.read_signed(@state.integer_bits, "element count")
-            length = count * 2 * (@state.index_bits / 8)
-            unless count.positive? && length == @cursor.remaining_len
+            count = @cursor.read_element_list_count(@state)
+            unless count
               raise @cursor.error("element count does not match the list")
             end
+
+            return format_raw_fallback if count.zero?
 
             names = Array.new(count) do
               klass = @cursor.read_signed(@state.index_bits, "element class")
               id = @cursor.read_signed(@state.index_bits, "element identifier")
               name = Names.element_list_name(klass, id)
-              raise @cursor.error("unknown element #{klass}, #{id}") unless name
+              return format_raw_fallback unless name
 
               name
             end
@@ -553,9 +554,18 @@ module Eikogram
             when 13 then format_raw_text_representation
             when 14 then format_raw_fill_representation
             when 15 then format_raw_edge_representation
-            when 16, 17 then format_integer_pair("interior style")
+            when 16, 17 then format_interior_style
             when 18 then format_pattern_table
             else format_raw_fallback
+            end
+          end
+
+          def format_interior_style
+            if @cursor.remaining_len == 2 * (@state.integer_bits / 8)
+              format_integer_pair("interior style")
+            else
+              @tokens << format_string(@cursor.remaining_bytes)
+              @cursor.consume_rest
             end
           end
 
@@ -784,14 +794,21 @@ module Eikogram
                                    "continuous horizontal alignment")
             cv = @cursor.read_real(@state.real_precision,
                                    "continuous vertical alignment")
-            @tokens << token_or_signed(Names.horizontal_alignment_name(h), h)
-            @tokens << token_or_signed(Names.vertical_alignment_name(v), v)
+            horizontal = Names.horizontal_alignment_name(h)
+            vertical = Names.vertical_alignment_name(v)
+            unless horizontal && vertical
+              raise @cursor.error("unknown text alignment (#{h}, #{v})")
+            end
+
+            @tokens << horizontal << vertical
             @tokens << format_real(ch)
             @tokens << format_real(cv)
           end
 
           def format_raw_fallback
-            data = @cursor.remaining_bytes
+            # A missing name may be discovered partway through a list.
+            # Preserve the complete element, including any fields already read.
+            data = @cursor.data
             @tokens << format_string(data) unless data.empty?
             @cursor.consume_rest
           end
