@@ -129,13 +129,13 @@ module Eikogram
 
         PRIMITIVES = [
           { class: 4, id: 1, name: "POLYLINE", kind: :point_list },
-          { class: 4, id: 2, name: "DISJOINT POLYLINE", kind: :raw },
+          { class: 4, id: 2, name: "DISJOINT POLYLINE", kind: :point_list },
           { class: 4, id: 3, name: "POLYMARKER", kind: :point_list },
           { class: 4, id: 4, name: "TEXT", kind: :text },
           { class: 4, id: 5, name: "RESTRICTED TEXT", kind: :restricted_text },
           { class: 4, id: 6, name: "APPEND TEXT", kind: :text },
           { class: 4, id: 7, name: "POLYGON", kind: :point_list },
-          { class: 4, id: 8, name: "POLYGON SET", kind: :raw },
+          { class: 4, id: 8, name: "POLYGON SET", kind: :polygon_set },
           { class: 4, id: 9, name: "CELL ARRAY", kind: :raw },
           { class: 4, id: 10, name: "GENERALIZED DRAWING PRIMITIVE",
             kind: :raw },

@@ -60,6 +60,11 @@ module Eikogram
         ClearText.serialize(self)
       end
 
+      # Convert one picture to an Svg::Result with the SVG and its losses.
+      def to_svg(picture: 0)
+        Svg.convert(self, picture:)
+      end
+
       # The census of the elements, keyed by element class and then by element
       # identifier, with the number of occurrences as the value.
       def census

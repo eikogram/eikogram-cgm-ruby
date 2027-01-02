@@ -172,6 +172,8 @@ module Eikogram
           def initialize(element, spec, cursor, state)
             @class = element.element_class
             @id = element.identifier
+            # Frames from a defaults record carry octets only.
+            @parameters = element.parameters if element.respond_to?(:parameters)
             @spec = spec
             @cursor = cursor
             @state = state
@@ -221,6 +223,7 @@ module Eikogram
             when :line_size, :edge_size, :marker_size
               format_size_parameter
             when :point_list then format_point_list_parameter
+            when :polygon_set then format_polygon_set
             when :extent then format_extent_parameter
             when :circle then format_circle_parameter
             when :ellipse then format_ellipse_parameter
@@ -280,6 +283,9 @@ module Eikogram
             value = @cursor.read_signed(@state.integer_bits, "precision")
             bits = Numbers.precision_bits(value)
             raise_unsupported_precision(value) if bits.nil?
+            if @parameters.is_a?(Parameters::ColourRange)
+              value = @parameters.unsigned_maximum
+            end
             @tokens << format_integer(value)
             [@spec.apply, bits]
           end
@@ -417,7 +423,12 @@ module Eikogram
           end
 
           def format_point_list_parameter
-            @tokens << format_point until @cursor.empty?
+            # A disjoint polyline holds whole segments: read points in pairs,
+            # so that an unpaired endpoint is rejected as truncated.
+            step = @class == 4 && @id == 2 ? 2 : 1
+            until @cursor.empty?
+              step.times { @tokens << format_point }
+            end
             nil
           end
 
@@ -811,17 +822,9 @@ module Eikogram
 
           def format_raw_primitive
             case @id
-            when 2 then format_disjoint_line
-            when 8 then format_raw_polygon_set
             when 9 then format_raw_cell_array
             when 10 then format_raw_gdp
             else format_raw_primitive_tail
-            end
-          end
-
-          def format_disjoint_line
-            until @cursor.empty?
-              @tokens << format_point << format_point
             end
           end
 
@@ -843,7 +846,7 @@ module Eikogram
             end
           end
 
-          def format_raw_polygon_set
+          def format_polygon_set
             until @cursor.empty?
               @tokens << format_point
               flag = @cursor.read_signed(@state.integer_bits, "edge flag")

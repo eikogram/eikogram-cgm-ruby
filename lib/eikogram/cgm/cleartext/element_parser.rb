@@ -19,10 +19,12 @@ module Eikogram
           @out = +"".b
         end
 
+        # Return the octets, state transition and any typed parameters that
+        # the binary octets alone cannot represent.
         def parse
           effect = parse_parameters
           effect = [:reset_picture] if begin_picture?
-          [@out, effect]
+          [@out, effect, @parameters]
         end
 
         private
@@ -54,6 +56,7 @@ module Eikogram
           when :line_size, :edge_size, :marker_size
             parse_size_parameter
           when :point_list then parse_point_list_parameter
+          when :polygon_set then parse_polygon_set(@raw.incremental)
           when :extent then parse_extent_parameter
           when :circle then parse_circle_parameter
           when :ellipse then parse_ellipse_parameter
@@ -101,6 +104,12 @@ module Eikogram
           end
           Numbers.push_signed(@out, bits, @state.integer_bits, offset,
                               "precision")
+          # The binary precision stores only the whole-octet width. Retain
+          # the component maximum when it cannot be recovered from that width.
+          if @spec.apply == :colour_precision && value != bits &&
+              value != (1 << bits) - 1
+            @parameters = Parameters::ColourRange.new(bits, value)
+          end
           [@spec.apply, bits]
         end
 
@@ -516,8 +525,12 @@ module Eikogram
         # -- point lists and cell arrays -------------------------------------
 
         def parse_point_list_parameter
-          parse_point_list(@raw.incremental)
+          parse_point_list(@raw.incremental, disjoint: disjoint_polyline?)
           nil
+        end
+
+        def disjoint_polyline?
+          @raw.element_class == 4 && @raw.identifier == 2
         end
 
         def parse_point_list(incremental, disjoint: false)
@@ -980,8 +993,6 @@ module Eikogram
 
         def parse_raw_primitive
           case @raw.identifier
-          when 2 then parse_point_list(@raw.incremental, disjoint: true)
-          when 8 then parse_polygon_set(@raw.incremental)
           when 9 then parse_cell_array
           when 10 then parse_raw_gdp
           else parse_raw_primitive_tail

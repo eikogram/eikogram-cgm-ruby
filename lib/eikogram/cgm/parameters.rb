@@ -21,7 +21,13 @@ module Eikogram
       Enumerated = Data.define(:value, :meaning)
       Version = Data.define(:version)
       VdcType = Data.define(:vdc_type)
-      Precision = Data.define(:bits)
+      Precision = Data.define(:bits) do
+        def unsigned_maximum
+          (1 << bits) - 1
+        end
+      end
+      # Clear-text COLRPREC may specify a range narrower than its wire width.
+      ColourRange = Data.define(:bits, :unsigned_maximum)
       RealPrecision = Data.define(:precision)
       CharacterString = Data.define(:value)
       ApplicationStructure = Data.define(:id, :type, :inheritance)
@@ -30,6 +36,9 @@ module Eikogram
       FontList = Data.define(:fonts)
       Point = Data.define(:x, :y)
       PointList = Data.define(:points)
+      # A polygon set flag describes the edge leaving this vertex.
+      PolygonVertex = Data.define(:point, :visible, :close)
+      PolygonSet = Data.define(:vertices)
       Extent = Data.define(:first_corner, :second_corner)
       Circle = Data.define(:centre, :radius)
       Ellipse = Data.define(:centre, :conjugate_diameter_endpoints)

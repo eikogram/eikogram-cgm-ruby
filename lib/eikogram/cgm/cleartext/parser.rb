@@ -72,9 +72,10 @@ module Eikogram
                                        name: raw.name)
           end
           cursor = ParamCursor.new(raw.tokens, raw.name, raw.name_offset)
-          params, effect = ElementParser.new(raw, spec, cursor, state).parse
+          parser = ElementParser.new(raw, spec, cursor, state)
+          params, effect, typed = parser.parse
           cursor.finish
-          typed = Binary::Decoder.decode(spec, params, state)
+          typed ||= Binary::Decoder.decode(spec, params, state)
           apply_effect_or_raise(state, effect, raw)
           build_element(raw, spec, params, typed)
         end
