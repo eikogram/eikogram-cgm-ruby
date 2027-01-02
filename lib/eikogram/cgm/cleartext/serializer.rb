@@ -490,8 +490,39 @@ module Eikogram
           def format_raw_metafile_descriptor
             case @id
             when 10 then 2.times { format_direct_colour }
+            when 11 then format_element_list
             when 14 then format_raw_charset_list
+            when 18 then format_integer_pair("segment priority")
             else format_raw_fallback
+            end
+          end
+
+          def format_element_list
+            if Names.legacy_element_set?(@cursor.remaining_bytes)
+              return format_raw_fallback
+            end
+
+            count = @cursor.read_signed(@state.integer_bits, "element count")
+            length = count * 2 * (@state.index_bits / 8)
+            unless count.positive? && length == @cursor.remaining_len
+              raise @cursor.error("element count does not match the list")
+            end
+
+            names = Array.new(count) do
+              klass = @cursor.read_signed(@state.index_bits, "element class")
+              id = @cursor.read_signed(@state.index_bits, "element identifier")
+              name = Names.element_list_name(klass, id)
+              raise @cursor.error("unknown element #{klass}, #{id}") unless name
+
+              name
+            end
+            @tokens << format_string(names.join(" "))
+          end
+
+          def format_integer_pair(what)
+            2.times do
+              value = @cursor.read_signed(@state.integer_bits, what)
+              @tokens << format_signed(value)
             end
           end
 
@@ -522,6 +553,7 @@ module Eikogram
             when 13 then format_raw_text_representation
             when 14 then format_raw_fill_representation
             when 15 then format_raw_edge_representation
+            when 16, 17 then format_integer_pair("interior style")
             when 18 then format_pattern_table
             else format_raw_fallback
             end

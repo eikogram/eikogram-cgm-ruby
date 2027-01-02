@@ -93,6 +93,103 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
   end
 
   [
+    [3, 7, 2], [3, 8, 2], [3, 9, 2],
+    [5, 22, 7], [5, 22, -1], [1, 15, -1]
+  ].each do |klass, id, value|
+    it "preserves undecoded value #{value} in class #{klass} element #{id}" do
+      builder = CgmBuilder.new
+      builder.element(klass, id, builder.encode_integer(value))
+      builder.end_metafile
+      original = Eikogram::Cgm.parse(builder.octets)
+      expect(original.elements.first.decode_error).to be_a(Eikogram::Cgm::BadLength)
+      parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+      expect(parsed.to_binary).to eq(builder.octets)
+      expect(parsed.to_cleartext).to eq(original.to_cleartext)
+      expect(parsed.elements.first.decode_error).to be_a(Eikogram::Cgm::BadLength)
+    end
+  end
+
+  [
+    ["SEGPRIEXT 0 255", 1, 18, [0, 255]],
+    ["INTSTYLEHATCH 1 2", 2, 16, [1, 2]],
+    ["INTSTYLEGEOPAT 3 4", 2, 17, [3, 4]],
+  ].each do |text, klass, id, values|
+    it "matches the binary descriptor for #{text}" do
+      builder = CgmBuilder.new
+      builder.element(klass, id, values.pack("s>*"))
+      builder.end_metafile
+      parsed = Eikogram::Cgm.parse_cleartext("#{text}; ENDMF;")
+      expect(parsed.to_binary).to eq(builder.octets)
+      expect(Eikogram::Cgm.parse(builder.octets).to_cleartext)
+        .to eq("#{text};\nENDMF;\n")
+    end
+  end
+
+  it "uses the active integer width for descriptor pairs" do
+    text = "INTEGERPREC 8; SEGPRIEXT 0 127; INTSTYLEHATCH 2 3;"
+    elements = Eikogram::Cgm.parse_cleartext(text).elements
+    expect(elements.drop(1).map(&:octets)).to eq(["\x00\x7f", "\x02\x03"])
+  end
+
+  it "encodes named element sets and mnemonics as counted index pairs" do
+    text = "INDEXPREC 8; MFELEMLIST 'DrawingPlus, line TEXT'; ENDMF;"
+    builder = CgmBuilder.new
+    builder.index_precision(8)
+    builder.element(1, 11, builder.encode_integer(3) +
+                            [-1, 1, 4, 1, 4, 4].pack("c*"))
+    builder.end_metafile
+    expect(Eikogram::Cgm.parse_cleartext(text).to_binary).to eq(builder.octets)
+    canonical = Eikogram::Cgm.parse(builder.octets).to_cleartext
+    expect(canonical).to include("MFELEMLIST 'DRAWINGPLUS LINE TEXT';")
+    expect(Eikogram::Cgm.parse_cleartext(canonical).to_binary)
+      .to eq(builder.octets)
+  end
+
+  it "preserves the length-prefixed element list in the WebCGM fixture" do
+    original = Eikogram::Cgm.parse(WebCGMFixtures.valid)
+    parsed = Eikogram::Cgm.parse_cleartext(original.to_cleartext)
+    expect(parsed.to_binary).to eq(original.to_binary)
+  end
+
+  it "rejects a binary element count that exceeds the available pairs" do
+    builder = CgmBuilder.new
+    builder.element(1, 11, [2, 4, 1].pack("s>*"))
+    builder.end_metafile
+    expect { Eikogram::Cgm.parse(builder.octets).to_cleartext }
+      .to raise_error(Eikogram::Cgm::ClearTextError) { |error|
+        expect(error.code).to eq(:malformed_binary_parameters)
+      }
+  end
+
+  it "accepts the numeric limits of the raw element vocabularies" do
+    text = "TEXTALIGN 4 6 0 0; DEVVPMAP 1 2 2; CHARSETLIST 1 'A' 5 'B';"
+    named = "TEXTALIGN CONTHORIZ CONTVERT 0 0; DEVVPMAP FORCED RIGHT TOP; " \
+            "CHARSETLIST STD94 'A' COMPLETECODE 'B';"
+    expect(Eikogram::Cgm.parse_cleartext(text).to_binary)
+      .to eq(Eikogram::Cgm.parse_cleartext(named).to_binary)
+  end
+
+  [
+    ["SEGPRIEXT banana 'x' (1);", :wrong_parameters, 10],
+    ["SEGPRIEXT 1;", :missing_parameter, 0],
+    ["SEGPRIEXT 1 2 3;", :too_many_parameters, 14],
+    ["SEGPRIEXT -1 2;", :value_out_of_range, 10],
+    ["MFELEMLIST 1 foo;", :wrong_parameters, 11],
+    ["MFELEMLIST 'LINE BADNAME';", :unknown_element, 11],
+    ["MFELEMLIST 'LINE,,TEXT';", :wrong_parameters, 11],
+    ["INTSTYLEHATCH junk;", :wrong_parameters, 14],
+    ["INTSTYLEHATCH 1;", :missing_parameter, 0],
+    ["INTSTYLEGEOPAT 1 2 3;", :too_many_parameters, 19],
+    ["FONTPROP junk 1;", :wrong_parameters, 9],
+    ["TEXTALIGN 99 77 0 0;", :unknown_enum_value, 10],
+    ["TEXTALIGN 0 7 0 0;", :unknown_enum_value, 12],
+    ["DEVVPMAP 9 9 9;", :unknown_enum_value, 9],
+    ["DEVVPMAP 1 -1 0;", :unknown_enum_value, 11],
+    ["DEVVPMAP 1 0 3;", :unknown_enum_value, 13],
+    ["CHARSETLIST 42 'B';", :unknown_enum_value, 12],
+    ["CHARSETLIST 1 'A' 0 'B';", :unknown_enum_value, 18],
+    ["INTSTYLE UNKNOWN;", :unknown_enum_value, 9],
+    ["COLRMODE 2;", :unknown_enum_value, 9],
     ["ESCAPE;", :missing_parameter, 0],
     ["ESCAPE 1;", :missing_parameter, 0],
     ["ESCAPE 'data';", :wrong_parameters, 7],

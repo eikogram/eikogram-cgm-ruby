@@ -156,18 +156,29 @@ module Eikogram
         end
 
         def parse_vdc_type_parameter
-          value, offset = @cursor.enum_value(:vdc_types, "VDC type")
+          value, offset = @cursor.enum_value(:vdc_types)
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "VDC type")
           [:vdc_type, value]
         end
 
         def parse_enum_parameter
-          value, offset = @cursor.enum_value(@spec.vocabulary,
-                                             "enumerated value")
+          value, offset = @cursor.enum_value(
+            @spec.vocabulary, preserve_numeric: preserve_numeric_enum?
+          )
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "enumerated value")
           enum_effect(value)
+        end
+
+        # The binary decoder retains unknown numeric codes with a decode
+        # error. State switches and boolean indicators require a known value.
+        # The catalogue also uses on_off for the three clipping modes.
+        def preserve_numeric_enum?
+          return false if @spec.apply
+          return true unless @spec.vocabulary == :on_off
+
+          @raw.element_class == 3 && (7..9).cover?(@raw.identifier)
         end
 
         def enum_effect(value)
@@ -184,14 +195,15 @@ module Eikogram
 
         def parse_coding_announcer_parameter
           value, offset = @cursor.enum_value(:coding_announcers,
-                                             "coding announcer")
+                                             preserve_numeric: true)
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "coding announcer")
           nil
         end
 
         def parse_scaling_mode_parameter
-          mode, offset = @cursor.enum_value(:scaling_modes, "scaling mode")
+          mode, offset = @cursor.enum_value(:scaling_modes,
+                                            preserve_numeric: true)
           Numbers.push_signed(@out, mode, @state.integer_bits, offset, "mode")
           factor, factor_offset = @cursor.real("scale factor")
           Numbers.push_real(@out, factor, @state.real_precision,
@@ -718,39 +730,60 @@ module Eikogram
         def parse_raw_metafile_descriptor
           case @raw.identifier
           when 10 then 2.times { parse_direct_colour }
+          when 11 then parse_element_list
           when 14 then parse_raw_charset_list
-          else parse_raw_fallback
+          when 18 then parse_integer_pair("segment priority", nonnegative: true)
+          else parse_raw_string unless @cursor.empty?
           end
+        end
+
+        def parse_element_list
+          text, offset = @cursor.string("element names")
+          return @out << text if Names.legacy_element_set?(text)
+
+          groups = text.split(",", -1)
+          if groups.empty? || groups.any? { |group| group.strip.empty? }
+            @cursor.wrong(offset, "expected a list of element names")
+          end
+          names = groups.flat_map(&:split)
+          Numbers.push_signed(@out, names.size, @state.integer_bits, offset,
+                              "element count")
+          names.each do |name|
+            entry = Names.element_list_entry(name)
+            unless entry
+              raise ClearTextError.build(:unknown_element, offset, name: name)
+            end
+
+            entry.each do |index|
+              Numbers.push_signed(@out, index, @state.index_bits, offset,
+                                  "element index")
+            end
+          end
+        end
+
+        def parse_integer_pair(what, nonnegative: false)
+          2.times do
+            value, offset = @cursor.int(what)
+            if nonnegative && value.negative?
+              raise ClearTextError.build(:value_out_of_range, offset,
+                                         detail: "#{what} must be non-negative")
+            end
+            Numbers.push_signed(@out, value, @state.integer_bits, offset, what)
+          end
+        end
+
+        def push_raw_enum(table, label)
+          value, offset = @cursor.enum_from_table(table, label)
+          Numbers.push_signed(@out, value, @state.integer_bits, offset, label)
         end
 
         def parse_raw_charset_list
           until @cursor.empty?
-            token = @cursor.next_token("character set designator")
-            designator = parse_charset_designator(token)
-            Numbers.push_signed(@out, designator, @state.integer_bits,
-                                token.offset, "character set designator")
+            push_raw_enum(Names::CHARSET_DESIGNATORS,
+                          "character set designator")
             tail, = @cursor.string("character set tail")
             Numbers.push_string(@out, tail)
           end
-        end
-
-        def parse_charset_designator(token)
-          case token.kind
-          when :word then charset_designator_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a character set designator")
-          end
-        end
-
-        def charset_designator_word(token)
-          value = Names.charset_designator(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "character set designator", value: token.value
-          )
         end
 
         def parse_raw_picture_descriptor
@@ -768,6 +801,7 @@ module Eikogram
           when 13 then parse_raw_text_representation
           when 14 then parse_raw_fill_representation
           when 15 then parse_raw_edge_representation
+          when 16, 17 then parse_integer_pair("interior style")
           when 18 then parse_pattern_table
           else parse_raw_fallback
           end
@@ -781,61 +815,10 @@ module Eikogram
         end
 
         def parse_raw_viewport_mapping
-          first_token = @cursor.next_token("viewport mapping type")
-          first = parse_viewport_mapping(first_token)
-          second_token = @cursor.next_token("viewport horizontal mapping")
-          second = parse_viewport_alignment(second_token)
-          third_token = @cursor.next_token("viewport vertical mapping")
-          third = parse_viewport_alignment(third_token)
-          push_viewport_mapping_values(
-            [[first, first_token.offset], [second, second_token.offset],
-             [third, third_token.offset]],
-          )
-        end
-
-        def push_viewport_mapping_values(entries)
-          entries.each do |value, offset|
-            Numbers.push_signed(@out, value, @state.integer_bits, offset,
-                                "viewport mapping")
+          push_raw_enum(Names::VIEWPORT_MAPPINGS, "viewport mapping")
+          2.times do
+            push_raw_enum(Names::VIEWPORT_ALIGNMENTS, "viewport alignment")
           end
-        end
-
-        def parse_viewport_mapping(token)
-          case token.kind
-          when :word then viewport_mapping_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a viewport mapping value")
-          end
-        end
-
-        def viewport_mapping_word(token)
-          value = Names.viewport_mapping(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "viewport mapping", value: token.value
-          )
-        end
-
-        def parse_viewport_alignment(token)
-          case token.kind
-          when :word then viewport_alignment_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a viewport alignment value")
-          end
-        end
-
-        def viewport_alignment_word(token)
-          value = Names.viewport_alignment(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "viewport alignment", value: token.value
-          )
         end
 
         def parse_raw_line_representation
@@ -855,8 +838,7 @@ module Eikogram
         def parse_raw_text_representation
           push_index_parameter("bundle index")
           push_index_parameter("font index")
-          precision, offset = @cursor.enum_value(:text_precisions,
-                                                 "text precision")
+          precision, offset = @cursor.enum_value(:text_precisions)
           Numbers.push_signed(@out, precision, @state.index_bits, offset,
                               "text precision")
           push_real_parameter("character spacing")
@@ -866,8 +848,7 @@ module Eikogram
 
         def parse_raw_fill_representation
           push_index_parameter("bundle index")
-          style, offset = @cursor.enum_value(:interior_styles,
-                                             "interior style")
+          style, offset = @cursor.enum_value(:interior_styles)
           Numbers.push_signed(@out, style, @state.index_bits, offset,
                               "interior style")
           parse_colour
@@ -984,50 +965,10 @@ module Eikogram
         end
 
         def parse_raw_text_alignment
-          h_token = @cursor.next_token("horizontal alignment")
-          h = parse_alignment(h_token, true)
-          v_token = @cursor.next_token("vertical alignment")
-          v = parse_alignment(v_token, false)
-          Numbers.push_signed(@out, h, @state.integer_bits, h_token.offset,
-                              "horizontal alignment")
-          Numbers.push_signed(@out, v, @state.integer_bits, v_token.offset,
-                              "vertical alignment")
+          push_raw_enum(Names::HORIZONTAL_ALIGNMENTS, "horizontal alignment")
+          push_raw_enum(Names::VERTICAL_ALIGNMENTS, "vertical alignment")
           push_real_parameter("continuous horizontal alignment")
           push_real_parameter("continuous vertical alignment")
-        end
-
-        def parse_alignment(token, horizontal)
-          case token.kind
-          when :word then alignment_word(token, horizontal)
-          when :number then number_token(token)
-          else @cursor.wrong(token.offset, "expected an alignment value")
-          end
-        end
-
-        def alignment_word(token, horizontal)
-          value = alignment_value(token.value, horizontal)
-          return value unless value.nil?
-
-          axis = horizontal ? "horizontal" : "vertical"
-          vocabulary = "#{axis} alignment"
-          raise ClearTextError.build(:unknown_enum_value, token.offset,
-                                     vocabulary: vocabulary, value: token.value)
-        end
-
-        def alignment_value(text, horizontal)
-          if horizontal
-            Names.horizontal_alignment(text)
-          else
-            Names.vertical_alignment(text)
-          end
-        end
-
-        def number_token(token)
-          value = Numbers.parse_integer_literal(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(:invalid_number, token.offset,
-                                     text: token.value)
         end
 
         def parse_raw_fallback
@@ -1045,8 +986,7 @@ module Eikogram
         end
 
         def parse_raw_string
-          bytes = @cursor.peek.value
-          @cursor.next_token("raw string")
+          bytes, = @cursor.string("raw parameter list")
           @out << bytes
         end
 

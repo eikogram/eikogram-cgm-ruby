@@ -13,7 +13,32 @@ module Eikogram
         # whose deltas accumulate into absolute points.
         Resolved = Data.define(:element_class, :identifier, :incremental)
 
+        # Class -1 identifiers in METAFILE ELEMENT LIST, in numeric order.
+        ELEMENT_SETS = %w[DRAWINGSET DRAWINGPLUS VERSION2 EXTDPRIM
+                          VERSION2GKSM VERSION3 VERSION4].freeze
+
         class << self
+          # Older documents can carry a single length-prefixed set name
+          # verbatim in the quoted parameter instead of counted index pairs.
+          def legacy_element_set?(bytes)
+            bytes.getbyte(0) == bytes.bytesize - 1 &&
+              ELEMENT_SETS.include?(bytes.byteslice(1..))
+          end
+
+          def element_list_entry(name)
+            set = ELEMENT_SETS.index(normalized(name))
+            return [-1, set] if set
+
+            resolved = lookup(name)
+            [resolved.element_class, resolved.identifier] if resolved
+          end
+
+          def element_list_name(klass, id)
+            return canonical_name(klass, id) unless klass == -1
+
+            ELEMENT_SETS[id] unless id.negative?
+          end
+
           # Resolve a normalized clear-text element name (upper-cased, with
           # underscores and dollar signs removed; this method normalizes any
           # input again).
