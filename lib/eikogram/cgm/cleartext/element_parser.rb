@@ -57,7 +57,7 @@ module Eikogram
           when :ellipse then parse_ellipse_parameter
           when :text then parse_text_parameter
           when :restricted_text then parse_restricted_text_parameter
-          when :font_list then parse_font_list_parameter
+          when :font_list then parse_string_list("font name")
           when :raw then parse_raw_parameter
           end
         end
@@ -79,32 +79,65 @@ module Eikogram
 
         def parse_precision_parameter
           value, offset = @cursor.int("precision")
-          bits = Numbers.precision_bits(value)
+          bits = precision_width(value)
           if bits.nil?
             raise ClearTextError.build(:unsupported_precision, offset,
                                        value: value)
           end
-          Numbers.push_signed(@out, value, @state.integer_bits, offset,
+          Numbers.push_signed(@out, bits, @state.integer_bits, offset,
                               "precision")
           [@spec.apply, bits]
         end
 
+        def precision_width(value)
+          case @spec.apply
+          when :colour_precision, :colour_index_precision
+            # A supported explicit width is the serializer's legacy syntax.
+            Numbers.precision_bits(value) || Numbers.colour_range_bits(value)
+          else
+            return Numbers.precision_bits(value) if @cursor.empty?
+
+            maximum, = @cursor.int("maximum")
+            Numbers.signed_range_bits(value, maximum)
+          end
+        end
+
         def parse_real_precision_parameter
-          form = parse_real_form_token
-          first, first_offset = @cursor.int("real precision width")
-          second, = @cursor.int("real precision width")
-          precision = real_precision(form, first, second, first_offset)
-          push_real_precision(precision, first_offset)
+          offset = @cursor.offset
+          precision = if @cursor.peek&.kind == :number
+                        numeric_real_precision
+                      else
+                        named_real_precision
+                      end
+          push_real_precision(precision, offset)
           real_precision_effect(precision)
         end
 
-        def parse_real_form_token
+        def named_real_precision
           token = @cursor.next_token("real precision form")
-          case token.kind
-          when :word then real_form_word(token)
-          when :number then real_form_number(token)
-          else @cursor.wrong(token.offset, "expected FIXED or FLOATING")
+          unless token.kind == :word
+            @cursor.wrong(token.offset, "expected FIXED or FLOATING")
           end
+          form = real_form_word(token)
+          first, offset = @cursor.int("real precision width")
+          second, = @cursor.int("real precision width")
+          Numbers.real_form_from_parts(form, first, second) ||
+            invalid_real_precision(offset)
+        end
+
+        def numeric_real_precision
+          # Preserve explicit numeric form/width triples when they describe
+          # a supported binary layout. Other numbers specify a decimal range.
+          minimum, offset = @cursor.real("minimum real", preserve_integer: true)
+          maximum, = @cursor.real("maximum real", preserve_integer: true)
+          digits, = @cursor.int("decimal digits")
+          if minimum.is_a?(Integer) && maximum.is_a?(Integer)
+            explicit = Numbers.real_form_from_parts(minimum, maximum, digits)
+            return explicit if explicit
+          end
+
+          Numbers.real_range_precision(minimum, maximum, digits) ||
+            invalid_real_precision(offset)
         end
 
         def real_form_word(token)
@@ -119,23 +152,10 @@ module Eikogram
           end
         end
 
-        def real_form_number(token)
-          value = Numbers.parse_integer_literal(token.value)
-          return value if [0, 1].include?(value)
-
-          raise ClearTextError.build(
-            :value_out_of_range, token.offset,
-            detail: "real precision form must be 0 or 1"
-          )
-        end
-
-        def real_precision(form, first, second, offset)
-          precision = Numbers.real_form_from_parts(form, first, second)
-          return precision if precision
-
+        def invalid_real_precision(offset)
           raise ClearTextError.build(
             :value_out_of_range, offset,
-            detail: "invalid real precision form"
+            detail: "invalid real precision"
           )
         end
 
@@ -156,15 +176,18 @@ module Eikogram
         end
 
         def parse_vdc_type_parameter
-          value, offset = @cursor.enum_value(:vdc_types, "VDC type")
+          value, offset = @cursor.enum_value(:vdc_types)
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "VDC type")
           [:vdc_type, value]
         end
 
         def parse_enum_parameter
-          value, offset = @cursor.enum_value(@spec.vocabulary,
-                                             "enumerated value")
+          preserve = Names.preserve_numeric_enum?(@spec, @raw.element_class,
+                                                  @raw.identifier)
+          value, offset = @cursor.enum_value(
+            @spec.vocabulary, preserve_numeric: preserve
+          )
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "enumerated value")
           enum_effect(value)
@@ -184,14 +207,15 @@ module Eikogram
 
         def parse_coding_announcer_parameter
           value, offset = @cursor.enum_value(:coding_announcers,
-                                             "coding announcer")
+                                             preserve_numeric: true)
           Numbers.push_signed(@out, value, @state.integer_bits, offset,
                               "coding announcer")
           nil
         end
 
         def parse_scaling_mode_parameter
-          mode, offset = @cursor.enum_value(:scaling_modes, "scaling mode")
+          mode, offset = @cursor.enum_value(:scaling_modes,
+                                            preserve_numeric: true)
           Numbers.push_signed(@out, mode, @state.integer_bits, offset, "mode")
           factor, factor_offset = @cursor.real("scale factor")
           Numbers.push_real(@out, factor, @state.real_precision,
@@ -302,9 +326,9 @@ module Eikogram
                               "final flag")
         end
 
-        def parse_font_list_parameter
+        def parse_string_list(what)
           until @cursor.empty?
-            bytes, = @cursor.string("font name")
+            bytes, = @cursor.string(what)
             Numbers.push_string(@out, bytes)
           end
           nil
@@ -485,28 +509,23 @@ module Eikogram
           nil
         end
 
-        def parse_point_list(incremental)
-          if incremental
-            parse_incremental_point_list
-          else
-            parse_absolute_point_list
-          end
-        end
+        def parse_point_list(incremental, disjoint: false)
+          return if @cursor.empty? && !incremental
 
-        def parse_incremental_point_list
           current, offset = parse_point("point")
           push_point(current, offset)
+          count = 1
           until @cursor.empty?
-            delta, delta_offset = parse_point("delta")
-            current = [current[0] + delta[0], current[1] + delta[1]]
-            push_point(current, delta_offset)
+            point, offset = parse_point(incremental ? "delta" : "point")
+            if incremental
+              point = [current[0] + point[0], current[1] + point[1]]
+            end
+            current = point
+            push_point(current, offset)
+            count += 1
           end
-        end
-
-        def parse_absolute_point_list
-          until @cursor.empty?
-            point, offset = parse_point("point")
-            push_point(point, offset)
+          if disjoint && count.odd?
+            @cursor.wrong(offset, "each disjoint segment needs two endpoints")
           end
         end
 
@@ -692,9 +711,24 @@ module Eikogram
           when 2 then parse_raw_picture_descriptor
           when 4 then parse_raw_primitive
           when 5 then parse_raw_attribute
+          when 6 then parse_data_record("escape")
+          when 7 then parse_external
           else parse_raw_fallback
           end
           nil
+        end
+
+        def parse_external
+          return parse_data_record("application") if @raw.identifier == 2
+
+          push_raw_enum(Names::MESSAGE_ACTIONS, "message action")
+          parse_string_parameter
+        end
+
+        def parse_data_record(kind)
+          push_integer("#{kind} identifier")
+          record, = @cursor.string("#{kind} data record")
+          Numbers.push_string(@out, record)
         end
 
         def parse_raw_delimiter
@@ -716,39 +750,81 @@ module Eikogram
         def parse_raw_metafile_descriptor
           case @raw.identifier
           when 10 then 2.times { parse_direct_colour }
+          when 11 then parse_element_list
+          when 12 then parse_defaults_record
           when 14 then parse_raw_charset_list
-          else parse_raw_fallback
+          when 18 then parse_integer_pair("segment priority", nonnegative: true)
+          when 23 then parse_string_list("symbol library name")
+          else parse_raw_string unless @cursor.empty?
           end
+        end
+
+        def parse_defaults_record
+          bytes, offset = @cursor.string("metafile defaults")
+          unless Binary::Parser.new(bytes).defaults_record?
+            @cursor.wrong(offset, "invalid metafile defaults record")
+          end
+          @out << bytes
+        end
+
+        def parse_element_list
+          text, offset = @cursor.string("element names")
+          return @out << text if raw_element_list?(text, offset)
+
+          groups = text.split(",", -1)
+          if groups.empty? || groups.any? { |group| group.strip.empty? }
+            @cursor.wrong(offset, "expected a list of element names")
+          end
+          names = groups.flat_map(&:split)
+          Numbers.push_signed(@out, names.size, @state.integer_bits, offset,
+                              "element count")
+          names.each do |name|
+            entry = Names.element_list_entry(name)
+            unless entry
+              raise ClearTextError.build(:unknown_element, offset, name: name)
+            end
+
+            entry.each do |index|
+              Numbers.push_signed(@out, index, @state.index_bits, offset,
+                                  "element index")
+            end
+          end
+        end
+
+        def raw_element_list?(text, offset)
+          return true if Names.legacy_element_set?(text)
+          return false unless Numbers.binary_payload?(text)
+
+          binary = Numbers::BinCursor.new(text, offset)
+          count = binary.read_element_list_count(@state)
+          return false unless count
+
+          count.times.all? { binary.read_element_list_entry(@state) }
+        end
+
+        def parse_integer_pair(what, nonnegative: false)
+          2.times do
+            value, offset = @cursor.int(what)
+            if nonnegative && value.negative?
+              raise ClearTextError.build(:value_out_of_range, offset,
+                                         detail: "#{what} must be non-negative")
+            end
+            Numbers.push_signed(@out, value, @state.integer_bits, offset, what)
+          end
+        end
+
+        def push_raw_enum(table, label)
+          value, offset = @cursor.enum_from_table(table, label)
+          Numbers.push_signed(@out, value, @state.integer_bits, offset, label)
         end
 
         def parse_raw_charset_list
           until @cursor.empty?
-            token = @cursor.next_token("character set designator")
-            designator = parse_charset_designator(token)
-            Numbers.push_signed(@out, designator, @state.integer_bits,
-                                token.offset, "character set designator")
+            push_raw_enum(Names::CHARSET_DESIGNATORS,
+                          "character set designator")
             tail, = @cursor.string("character set tail")
             Numbers.push_string(@out, tail)
           end
-        end
-
-        def parse_charset_designator(token)
-          case token.kind
-          when :word then charset_designator_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a character set designator")
-          end
-        end
-
-        def charset_designator_word(token)
-          value = Names.charset_designator(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "character set designator", value: token.value
-          )
         end
 
         def parse_raw_picture_descriptor
@@ -766,9 +842,62 @@ module Eikogram
           when 13 then parse_raw_text_representation
           when 14 then parse_raw_fill_representation
           when 15 then parse_raw_edge_representation
+          when 16, 17 then parse_interior_style
           when 18 then parse_pattern_table
           else parse_raw_fallback
           end
+        end
+
+        def parse_interior_style
+          case @raw.mnemonic
+          when "HATCHSTYLEDEF" then return parse_hatch_definition
+          when "GEOPATDEF" then return parse_geometric_pattern
+          end
+
+          token = @cursor.peek
+          if token&.kind == :string && legacy_extended_style?(token.value)
+            return parse_raw_string
+          end
+
+          loop do
+            parse_integer_pair("interior style")
+            break if @cursor.remaining < 2
+          end
+        end
+
+        def parse_geometric_pattern
+          push_index_parameter("geometric pattern index")
+          segment, offset = @cursor.int("segment identifier")
+          Numbers.push_signed(@out, segment, @state.name_bits, offset,
+                              "segment identifier")
+          parse_extent_parameter
+        end
+
+        def parse_hatch_definition
+          push_index_parameter("hatch index")
+          push_raw_enum(Names::HATCH_STYLES, "hatch style")
+          5.times { parse_vdc_parameter }
+          count = push_integer("hatch line count", positive: true)
+          count.times { push_integer("gap width", positive: true) }
+          count.times { push_integer("line type") }
+        end
+
+        def push_integer(what, positive: false)
+          value, offset = @cursor.int(what)
+          if positive && !value.positive?
+            raise ClearTextError.build(:value_out_of_range, offset,
+                                       detail: "#{what} must be positive")
+          end
+          Numbers.push_signed(@out, value, @state.integer_bits, offset, what)
+          value
+        end
+
+        # Older writers quoted extended binary styles. Accept only records
+        # that are distinguishable from an ordinary quoted string.
+        def legacy_extended_style?(bytes)
+          pair_size = 2 * (@state.integer_bits / 8)
+          bytes.bytesize > pair_size && (bytes.bytesize % pair_size).zero? &&
+            Numbers.binary_payload?(bytes)
         end
 
         def parse_raw_device_viewport
@@ -779,61 +908,10 @@ module Eikogram
         end
 
         def parse_raw_viewport_mapping
-          first_token = @cursor.next_token("viewport mapping type")
-          first = parse_viewport_mapping(first_token)
-          second_token = @cursor.next_token("viewport horizontal mapping")
-          second = parse_viewport_alignment(second_token)
-          third_token = @cursor.next_token("viewport vertical mapping")
-          third = parse_viewport_alignment(third_token)
-          push_viewport_mapping_values(
-            [[first, first_token.offset], [second, second_token.offset],
-             [third, third_token.offset]],
-          )
-        end
-
-        def push_viewport_mapping_values(entries)
-          entries.each do |value, offset|
-            Numbers.push_signed(@out, value, @state.integer_bits, offset,
-                                "viewport mapping")
+          push_raw_enum(Names::VIEWPORT_MAPPINGS, "viewport mapping")
+          2.times do
+            push_raw_enum(Names::VIEWPORT_ALIGNMENTS, "viewport alignment")
           end
-        end
-
-        def parse_viewport_mapping(token)
-          case token.kind
-          when :word then viewport_mapping_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a viewport mapping value")
-          end
-        end
-
-        def viewport_mapping_word(token)
-          value = Names.viewport_mapping(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "viewport mapping", value: token.value
-          )
-        end
-
-        def parse_viewport_alignment(token)
-          case token.kind
-          when :word then viewport_alignment_word(token)
-          when :number then number_token(token)
-          else
-            @cursor.wrong(token.offset, "expected a viewport alignment value")
-          end
-        end
-
-        def viewport_alignment_word(token)
-          value = Names.viewport_alignment(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(
-            :unknown_enum_value, token.offset,
-            vocabulary: "viewport alignment", value: token.value
-          )
         end
 
         def parse_raw_line_representation
@@ -853,8 +931,7 @@ module Eikogram
         def parse_raw_text_representation
           push_index_parameter("bundle index")
           push_index_parameter("font index")
-          precision, offset = @cursor.enum_value(:text_precisions,
-                                                 "text precision")
+          precision, offset = @cursor.enum_value(:text_precisions)
           Numbers.push_signed(@out, precision, @state.index_bits, offset,
                               "text precision")
           push_real_parameter("character spacing")
@@ -864,8 +941,7 @@ module Eikogram
 
         def parse_raw_fill_representation
           push_index_parameter("bundle index")
-          style, offset = @cursor.enum_value(:interior_styles,
-                                             "interior style")
+          style, offset = @cursor.enum_value(:interior_styles)
           Numbers.push_signed(@out, style, @state.index_bits, offset,
                               "interior style")
           parse_colour
@@ -892,7 +968,7 @@ module Eikogram
 
         def parse_raw_primitive
           case @raw.identifier
-          when 2 then parse_point_list(@raw.incremental)
+          when 2 then parse_point_list(@raw.incremental, disjoint: true)
           when 8 then parse_polygon_set(@raw.incremental)
           when 9 then parse_cell_array
           when 10 then parse_raw_gdp
@@ -982,50 +1058,10 @@ module Eikogram
         end
 
         def parse_raw_text_alignment
-          h_token = @cursor.next_token("horizontal alignment")
-          h = parse_alignment(h_token, true)
-          v_token = @cursor.next_token("vertical alignment")
-          v = parse_alignment(v_token, false)
-          Numbers.push_signed(@out, h, @state.integer_bits, h_token.offset,
-                              "horizontal alignment")
-          Numbers.push_signed(@out, v, @state.integer_bits, v_token.offset,
-                              "vertical alignment")
+          push_raw_enum(Names::HORIZONTAL_ALIGNMENTS, "horizontal alignment")
+          push_raw_enum(Names::VERTICAL_ALIGNMENTS, "vertical alignment")
           push_real_parameter("continuous horizontal alignment")
           push_real_parameter("continuous vertical alignment")
-        end
-
-        def parse_alignment(token, horizontal)
-          case token.kind
-          when :word then alignment_word(token, horizontal)
-          when :number then number_token(token)
-          else @cursor.wrong(token.offset, "expected an alignment value")
-          end
-        end
-
-        def alignment_word(token, horizontal)
-          value = alignment_value(token.value, horizontal)
-          return value unless value.nil?
-
-          axis = horizontal ? "horizontal" : "vertical"
-          vocabulary = "#{axis} alignment"
-          raise ClearTextError.build(:unknown_enum_value, token.offset,
-                                     vocabulary: vocabulary, value: token.value)
-        end
-
-        def alignment_value(text, horizontal)
-          if horizontal
-            Names.horizontal_alignment(text)
-          else
-            Names.vertical_alignment(text)
-          end
-        end
-
-        def number_token(token)
-          value = Numbers.parse_integer_literal(token.value)
-          return value unless value.nil?
-
-          raise ClearTextError.build(:invalid_number, token.offset,
-                                     text: token.value)
         end
 
         def parse_raw_fallback
@@ -1043,8 +1079,7 @@ module Eikogram
         end
 
         def parse_raw_string
-          bytes = @cursor.peek.value
-          @cursor.next_token("raw string")
+          bytes, = @cursor.string("raw parameter list")
           @out << bytes
         end
 
