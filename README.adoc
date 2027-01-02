@@ -51,6 +51,9 @@ end
 # Reproduce the metafile byte for byte.
 File.binwrite("copy.cgm", document.to_binary)
 
+# Normalize the binary framing.
+File.binwrite("canonical.cgm", document.to_binary(canonical: true))
+
 # Parse a clear-text metafile (ISO/IEC 8632-4). Unlike the binary parser,
 # malformed clear text raises Eikogram::Cgm::ClearTextError with the byte offset.
 text_document = Eikogram::Cgm.parse_cleartext(File.read("drawing.cgmtext"))
@@ -153,6 +156,15 @@ byte for byte: the header forms, the partition boundaries, the padding
 octets and the parameter octets all survive. The specifications assert this
 invariant for every fixture, including the fixtures that exercise the long
 form and its partitions.
+
+`document.to_binary(canonical: true)` or `Eikogram::Cgm::Binary.serialize(document)`
+rebuilds the framing from each element's parameter octets. The writer uses
+short form through 30 octets, then long form with partitions of up to
+32,767 octets, filling each partition before starting the next. It adds
+one zero byte after each odd-length short list or partition. The parameter
+octets retain the precision in force at each element, including any
+mid-stream changes. Reading and writing the canonical output again gives
+identical bytes.
 
 == Errors
 

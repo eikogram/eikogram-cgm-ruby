@@ -43,10 +43,12 @@ module Eikogram
         errors.empty?
       end
 
-      # The wire image of every element, which reproduces the parsed metafile
-      # byte for byte. A clear-text document serializes to the canonical
-      # binary framing of its elements.
-      def to_binary
+      # Replay the original wire images by default. With +canonical: true+,
+      # rebuild headers, partitions and padding from the parameter octets.
+      # Clear-text documents already carry canonical binary wire images.
+      def to_binary(canonical: false)
+        return Binary.serialize(self) if canonical
+
         elements.map(&:wire).join
       end
 
