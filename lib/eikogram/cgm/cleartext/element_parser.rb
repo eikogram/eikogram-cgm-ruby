@@ -485,9 +485,10 @@ module Eikogram
           nil
         end
 
-        def parse_point_list(incremental)
+        def parse_point_list(incremental, disjoint: false)
           current, offset = parse_point("point")
           push_point(current, offset)
+          count = 1
           until @cursor.empty?
             point, offset = parse_point(incremental ? "delta" : "point")
             if incremental
@@ -495,6 +496,10 @@ module Eikogram
             end
             current = point
             push_point(current, offset)
+            count += 1
+          end
+          if disjoint && count.odd?
+            @cursor.wrong(offset, "each disjoint segment needs two endpoints")
           end
         end
 
@@ -889,7 +894,7 @@ module Eikogram
 
         def parse_raw_primitive
           case @raw.identifier
-          when 2 then parse_point_list(@raw.incremental)
+          when 2 then parse_point_list(@raw.incremental, disjoint: true)
           when 8 then parse_polygon_set(@raw.incremental)
           when 9 then parse_cell_array
           when 10 then parse_raw_gdp

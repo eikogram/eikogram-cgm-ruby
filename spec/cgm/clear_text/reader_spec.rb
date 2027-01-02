@@ -84,6 +84,14 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
       .to eq([{ x: 1, y: 2 }, { x: -2, y: 6 }, { x: -1, y: 5 }])
   end
 
+  it "reads paired disjoint segments in absolute and incremental form" do
+    text = "DISJTLINE (1,2) (3,4) (5,6) (7,8); " \
+           "INCRDISJTLINE 1 2 2 2 2 2 2 2;"
+    elements = Eikogram::Cgm.parse_cleartext(text).elements
+    endpoints = [1, 2, 3, 4, 5, 6, 7, 8].pack("n*")
+    expect(elements.map(&:octets)).to eq([endpoints, endpoints])
+  end
+
   [
     ["ESCAPE;", :missing_parameter, 0],
     ["ESCAPE 1;", :missing_parameter, 0],
@@ -98,6 +106,8 @@ RSpec.describe "Eikogram::Cgm", ".parse_cleartext" do
     ["LINE (16#A+2);", :invalid_number, 6],
     ["LINE (,1,2);", :omitted_parameter, 6],
     ["LINE (1,2,);", :omitted_parameter, 10],
+    ["DISJTLINE (1,2);", :wrong_parameters, 10],
+    ["INCRDISJTLINE 1 2 3 4 (5,6);", :wrong_parameters, 22],
     ["CLIP 2;", :unknown_enum_value, 5],
     ["ENDPIC; UNKNOWN 1;", :unknown_element, 8],
   ].each do |text, code, offset|
