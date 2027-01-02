@@ -94,4 +94,48 @@ RSpec.describe "CGM to SVG loss ledger", type: :feature do
     expect { pictures.to_svg(picture: 0.5) }.to raise_error(IndexError)
     expect { pictures.to_svg(picture: 2) }.to raise_error(IndexError)
   end
+
+  context "with drawing elements between pictures" do
+    let(:document) do
+      Eikogram::Cgm.parse_cleartext(<<~CGM)
+        BEGMF 'm'; BEGPIC 'a'; VDCEXT 0 0 10 10; BEGPICBODY;
+        LINE 0 0 1 1; ENDPIC; LINETYPE 2; LINE 5 5 6 6;
+        BEGPIC 'b'; VDCEXT 0 0 20 20; BEGPICBODY; LINE 2 2 3 3; ENDPIC; ENDMF;
+      CGM
+    end
+
+    it "keeps the second picture's line solid" do
+      expect(document.to_svg(picture: 1).svg).not_to include("stroke-dasharray")
+    end
+
+    ["0,10 1,9", "2,18 3,17"].each_with_index do |points, picture|
+      it "renders only picture #{picture}'s own line" do
+        svg = document.to_svg(picture:).svg
+        expect(svg.scan(/points="([^"]*)"/).flatten).to eq([points])
+      end
+
+      it "records both stray elements when selecting picture #{picture}" do
+        losses = document.to_svg(picture:).losses
+        stray = losses.select { |loss| loss.reason == "outside any picture" }
+        expect(stray.map { |loss| [loss.name, loss.offset] })
+          .to eq([["LINE TYPE", 75], ["POLYLINE", 87]])
+      end
+    end
+  end
+
+  it "keeps picture descriptors before and after a picture out of its SVG" do
+    result = Eikogram::Cgm.parse_cleartext(<<~CGM).to_svg
+      BEGMF 'm'; SCALEMODE METRIC 0.5; BEGPIC 'a'; VDCEXT 0 0 10 10;
+      BEGPICBODY; LINE 0 0 1 1; ENDPIC; VDCEXT 0 0 5 5; ENDMF;
+    CGM
+    expect(result.svg).to include('viewBox="0 0 10 10">')
+    expect(result.losses.map(&:name)).to eq(["SCALING MODE", "VDC EXTENT"])
+  end
+
+  it "still renders a stream with no picture delimiters" do
+    source = "BEGMF 'm'; LINETYPE 2; LINE 0 0 1 1; ENDMF;"
+    result = Eikogram::Cgm.parse_cleartext(source).to_svg
+    expect(result.svg).to include("<polyline", "stroke-dasharray")
+    expect(result.losses).to be_empty
+  end
 end

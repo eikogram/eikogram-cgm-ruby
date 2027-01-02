@@ -20,6 +20,8 @@ module Eikogram
           @document = document
           @picture = picture
           @picture_count = 0
+          # Only streams without explicit pictures have an implicit picture.
+          @current = 0 unless document.any? { |e| e.name == "BEGIN PICTURE" }
           @viewport = Viewport.new(document.vdc_type)
           @style = Style.new(@viewport)
           @geometry = Geometry.new(@viewport, @style)
@@ -29,7 +31,6 @@ module Eikogram
 
         def convert
           @document.each { |element| visit(element) }
-          # A stream without picture delimiters uses the default viewport.
           count = [@picture_count, 1].max
           unless @picture.is_a?(Integer) && @picture.between?(0, count - 1)
             raise IndexError, "no picture #{@picture}"
@@ -50,15 +51,23 @@ module Eikogram
         end
 
         def convert_element(element)
-          if element.decode_error
-            record_loss(element, element.decode_error.message)
-          elsif @current && @current != @picture
-            record_loss(element, "belongs to picture #{@current}")
-          elsif !STRUCTURE.include?(element.name)
-            render(element)
-          end
+          reason = exclusion_reason(element)
+          return record_loss(element, reason) if reason
+
+          render(element) unless STRUCTURE.include?(element.name)
         rescue Unsupported => e
           record_loss(element, e.message)
+        end
+
+        def exclusion_reason(element)
+          return element.decode_error.message if element.decode_error
+          return if @current == @picture
+          return "belongs to picture #{@current}" if @current
+
+          # Picture descriptors, controls, primitives and attributes.
+          if (2..5).cover?(element.element_class)
+            "outside any picture"
+          end
         end
 
         def record_loss(element, reason)
