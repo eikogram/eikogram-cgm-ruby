@@ -38,7 +38,7 @@ module Eikogram
 
             check_aps(element)
           else
-            check_content if element.element_class == 4 && in_body
+            check_graphics(element) if in_body
           end
         end
 
@@ -52,6 +52,15 @@ module Eikogram
         end
 
         private
+
+        def check_graphics(element)
+          case element.element_class
+          when 4 then check_content
+          # Controls and graphical attributes can set picture state outside
+          # a layer, but inside an APS they belong in its body.
+          when 3, 5 then check_content unless @stack.empty?
+          end
+        end
 
         def check_aps(element)
           return error("malformed #{element.name}") if element.decode_error

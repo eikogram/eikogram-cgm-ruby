@@ -48,6 +48,32 @@ RSpec.describe Eikogram::Cgm::WebCGM::ApplicationStructures do
     expect(document.to_binary).to eq(builder.octets)
   end
 
+  it "accepts controls and graphical attributes in a hotspot body" do
+    begin_aps("button")
+    attribute("linkuri", "manual.html", "Manual", "")
+    body
+    builder.clip_indicator(true)
+    builder.line_type(1)
+    end_aps
+    expect(report.valid).to be(true)
+    expect(report.diagnostics).to be_empty
+  end
+
+  it "rejects controls and graphical attributes in a hotspot header" do
+    begin_aps("button")
+    attribute("linkuri", "manual.html", "Manual", "")
+    control = builder.octets.bytesize
+    builder.clip_indicator(true)
+    graphic_attribute = builder.octets.bytesize
+    builder.line_type(1)
+    body
+    end_aps
+    expect(report.valid).to be(false)
+    expect(report.diagnostics).to all(violation("content before BEGIN"))
+    expect(report.diagnostics.map { |d| d.location.byte_offset })
+      .to eq([control, graphic_attribute])
+  end
+
   it "locates a repeated identifier at the second begin element" do
     begin_aps("part")
     body

@@ -263,12 +263,16 @@ RSpec.describe Eikogram::Cgm::WebCGM do
     it "checks font indices against the one-based font list" do
       builder = WebCGMFixtures.prefix
       builder.font_list("Helvetica")
+      offsets = {}
       [0, 1, 2].each do |index|
+        offsets[index] = builder.octets.bytesize
         builder.element(5, 10, builder.encode_index(index))
       end
       report = Eikogram::Cgm.validate(WebCGMFixtures.finish(builder))
       expect(report.diagnostics.map(&:requirement_id))
         .to eq(["webcgm.invalid_font_index"] * 2)
+      expect(report.diagnostics.map { |d| d.location.byte_offset })
+        .to eq([offsets[0], offsets[2]])
     end
 
     it "does not accept an empty font list for graphical text" do
